@@ -20,6 +20,7 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
     'data_conclusao',
     'ativo',
     'ID_matricula_admin',
+    'matricula_gestor',
 ])]
 class Projeto extends Model
 {
@@ -42,7 +43,20 @@ class Projeto extends Model
 
     public function admin(): BelongsTo
     {
-        return $this->belongsTo(Funcionario::class, 'ID_matricula_admin', 'matricula_funcionario');
+        return $this->belongsTo(
+            Funcionario::class,
+            'ID_matricula_admin',
+            'matricula_funcionario',
+        );
+    }
+
+    public function gestor(): BelongsTo
+    {
+        return $this->belongsTo(
+            Funcionario::class,
+            'matricula_gestor',
+            'matricula_funcionario',
+        );
     }
 
     public function equipes(): BelongsToMany
@@ -57,6 +71,10 @@ class Projeto extends Model
 
     public function tarefas(): HasMany
     {
-        return $this->hasMany(Tarefa::class, 'ID_projeto', 'ID_projeto');
+        return $this->hasMany(
+            Tarefa::class,
+            'ID_projeto',
+            'ID_projeto',
+        );
     }
 }

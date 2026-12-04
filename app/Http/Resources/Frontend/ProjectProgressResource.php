@@ -25,6 +25,14 @@ class ProjectProgressResource extends JsonResource
             'status' => $this->ativo ? 'ativo' : 'concluido',
             'data_inicio' => $this->data_inicio,
             'data_previsao_fim' => $this->data_previsao_fim,
+            'gestor' => $this->whenLoaded('gestor', function () {
+                return $this->gestor
+                    ? [
+                        'id' => (string) $this->gestor->matricula_funcionario,
+                        'name' => trim("{$this->gestor->nome} {$this->gestor->sobrenome}"),
+                    ]
+                    : null;
+            }),
             'progress' => ProjectProgressCalculator::forProject($this->resource),
             'color' => ProjectProgressCalculator::colorForId($this->ID_projeto),
             'teams' => $this->whenLoaded(

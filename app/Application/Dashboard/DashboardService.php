@@ -158,6 +158,8 @@ class DashboardService
                 $query
                     // Admin criador do projeto
                     ->where('ID_matricula_admin', $funcionario->matricula_funcionario)
+                    // Gestor responsável pelo projeto
+                    ->orWhere('matricula_gestor', $funcionario->matricula_funcionario)
                     // Gestor de alguma equipe vinculada ao projeto
                     ->orWhereHas(
                         'equipes',
@@ -174,7 +176,7 @@ class DashboardService
                         fn ($q) => $q->where('tarefa_funcionario.matricula_colaborador', $funcionario->matricula_funcionario),
                     );
             })
-            ->with(['equipes.gestor', 'equipes.membros', 'tarefas.status'])
+            ->with(['gestor', 'equipes.gestor', 'equipes.membros', 'tarefas.status'])
             ->get();
     }
 

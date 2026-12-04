@@ -30,14 +30,26 @@ class TeamController extends Controller
 
     public function gestores(): AnonymousResourceCollection
     {
-        $gestores = Cache::remember('gestores_list_v1', 60, function () {
-            return Funcionario::with('cargo')->get()->filter(function ($f) {
-                $cargo = mb_strtolower(trim($f->cargo?->nome_cargo ?? ''));
+        $workspaceId = app()->bound('workspace_id')
+            ? app('workspace_id')
+            : null;
 
-                return in_array($cargo, ['gestor', 'admin', 'administrador']) ||
-                       in_array($f->email, ['gestor@civitas.test', 'admin@civitas.test']);
-            })->values();
-        });
+        if (! $workspaceId) {
+            return UserSummaryResource::collection(collect());
+        }
+
+        $gestores = Funcionario::query()
+            ->join(
+                'workspace_funcionario as wf',
+                'wf.matricula_funcionario',
+                '=',
+                'funcionario.matricula_funcionario'
+            )
+            ->where('wf.workspace_id', $workspaceId)
+            ->whereIn('wf.role', ['gestor', 'admin'])
+            ->select('funcionario.*')
+            ->with('cargo')
+            ->get();
 
         return UserSummaryResource::collection($gestores);
     }
