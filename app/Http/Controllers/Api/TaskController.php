@@ -186,7 +186,7 @@ class TaskController extends Controller
         ]);
 
         return (new TaskResource(
-            $tarefa->fresh(['status', 'colaboradores', 'subtarefas'])
+            $tarefa->fresh(['status', 'colaboradores', 'subtarefas', 'historico.funcionario'])
         ))
             ->response()
             ->setStatusCode(201);
@@ -335,7 +335,7 @@ class TaskController extends Controller
             ]);
 
             return new TaskResource(
-                $task->fresh(['status', 'colaboradores', 'subtarefas'])
+                $task->fresh(['status', 'colaboradores', 'subtarefas', 'historico.funcionario'])
             );
         });
     }
@@ -344,7 +344,7 @@ class TaskController extends Controller
     {
         Gate::authorize('view', $task);
 
-        return new TaskResource($task->load(['status', 'colaboradores', 'subtarefas', 'historico', 'projeto', 'equipe']));
+        return new TaskResource($task->load(['status', 'colaboradores', 'subtarefas', 'historico.funcionario', 'projeto', 'equipe']));
     }
 
     public function toggleSubtask(Request $request, Tarefa $task, Subtarefa $subtask): TaskResource
@@ -376,7 +376,7 @@ class TaskController extends Controller
             'matricula_funcionario' => $funcionario->matricula_funcionario,
         ]);
 
-        return new TaskResource($task->fresh(['status', 'colaboradores', 'subtarefas', 'historico']));
+        return new TaskResource($task->fresh(['status', 'colaboradores', 'subtarefas', 'historico.funcionario']));
     }
 
     public function addComment(Request $request, Tarefa $task): TaskResource
@@ -397,7 +397,7 @@ class TaskController extends Controller
             'matricula_funcionario' => $funcionario->matricula_funcionario,
         ]);
 
-        return new TaskResource($task->fresh(['status', 'colaboradores', 'subtarefas', 'historico']));
+        return new TaskResource($task->fresh(['status', 'colaboradores', 'subtarefas', 'historico.funcionario']));
     }
 
     public function update(UpdateTaskRequest $request, Tarefa $task): TaskResource
@@ -453,7 +453,7 @@ class TaskController extends Controller
             'matricula_funcionario' => $funcionario->matricula_funcionario,
         ]);
 
-        return new TaskResource($task->fresh(['status', 'colaboradores', 'subtarefas', 'historico']));
+        return new TaskResource($task->fresh(['status', 'colaboradores', 'subtarefas', 'historico.funcionario']));
     }
 
     public function destroy(Tarefa $task): JsonResponse

@@ -18,12 +18,23 @@ class TaskAuditEntryResource extends JsonResource
             ? trim("{$this->funcionario->nome} {$this->funcionario->sobrenome}")
             : 'Sistema';
 
+        $message = $this->acao;
+
+        if ($this->acao === 'Comentário adicionado' && filled($this->detalhes)) {
+            $message = "Comentário: {$this->detalhes}";
+        }
+
         return [
             'id' => (string) $this->ID_historico,
             'icon' => 'i-heroicons-clipboard-document-list',
-            'message' => $this->acao,
+            'message' => $message,
             'user' => $user,
-            'timestamp' => $this->created_at?->locale('pt_BR')->translatedFormat('d/m/Y \à\s H:i') ?? '',
+            'timestamp' => $this->created_at
+                ?->copy()
+                ->setTimezone('America/Sao_Paulo')
+                ->locale('pt_BR')
+                ->translatedFormat('d/m/Y \à\s H:i') ?? '',
         ];
     }
 }
+

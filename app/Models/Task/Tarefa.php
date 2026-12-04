@@ -95,7 +95,9 @@ class Tarefa extends Model
 
     public function historico(): HasMany
     {
-        return $this->hasMany(HistoricoTarefa::class, 'ID_tarefa', 'ID_tarefa');
+        return $this->hasMany(HistoricoTarefa::class, 'ID_tarefa', 'ID_tarefa')
+            ->orderByDesc('created_at')
+            ->orderByDesc('ID_historico');
     }
 
     public function anexos(): HasMany
