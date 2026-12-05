@@ -123,6 +123,10 @@ Route::middleware('auth:sanctum')->group(function () {
 
     Route::get('/calendar/events', [CalendarController::class, 'events'])->name('calendar.events');
 
+    // Consultar as opções disponíveis para os filtros de auditoria
+    Route::get('/audit-logs/filters', [AuditLogController::class, 'filters'])
+        ->name('audit-logs.filters');
+
     // Consultar o histórico de atividades
     Route::get('/audit-logs', [AuditLogController::class, 'index'])
         ->name('audit-logs');

@@ -2,122 +2,162 @@
 
 namespace App\Http\Controllers\Api;
 
-use App\Application\Dashboard\DashboardService;
+use App\Application\AuditLog\AuditLogService;
 use App\Http\Controllers\Controller;
 use App\Http\Resources\Frontend\AuditLogResource;
 use App\Models\Identity\Funcionario;
 use App\Models\Task\HistoricoTarefa;
-use App\Support\Frontend\TaskQueryBuilder;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
 use Symfony\Component\HttpFoundation\StreamedResponse;
 
 class AuditLogController extends Controller
 {
-    public function index(
-        Request $request,
-        DashboardService $dashboard
-    ): AnonymousResourceCollection {
-        $filters = $request->validate([
+    /**
+     * Regras compartilhadas pelos filtros da listagem e exportação.
+     *
+     * @return array<string, array<int, string>>
+     */
+    private function filterRules(): array
+    {
+        return [
             'start_date' => ['nullable', 'date_format:Y-m-d'],
             'end_date' => [
                 'nullable',
                 'date_format:Y-m-d',
                 'after_or_equal:start_date',
             ],
+            'project_id' => ['nullable', 'integer', 'min:1'],
+            'team_id' => ['nullable', 'integer', 'min:1'],
+            'manager_id' => ['nullable', 'integer', 'min:1'],
+            'task_id' => ['nullable', 'integer', 'min:1'],
+        ];
+    }
+
+    /**
+     * Lista os registros de auditoria.
+     */
+    public function index(
+        Request $request,
+        AuditLogService $auditLogs,
+    ): AnonymousResourceCollection {
+        $filters = $request->validate([
+            ...$this->filterRules(),
             'limit' => ['nullable', 'integer', 'min:1', 'max:100'],
         ]);
 
         /** @var Funcionario $funcionario */
         $funcionario = $request->user();
 
-        return AuditLogResource::collection(
-            $dashboard->auditLogs(
-                $funcionario,
-                (int) ($filters['limit'] ?? 10),
-                $filters['start_date'] ?? null,
-                $filters['end_date'] ?? null,
-            ),
+        $logs = $auditLogs->logs(
+            $funcionario,
+            $filters,
+            (int) ($filters['limit'] ?? 100),
+        );
+
+        return AuditLogResource::collection($logs);
+    }
+
+    /**
+     * Retorna as opções disponíveis para os filtros.
+     */
+    public function filters(
+        Request $request,
+        AuditLogService $auditLogs,
+    ) {
+        /** @var Funcionario $funcionario */
+        $funcionario = $request->user();
+
+        return response()->json(
+            $auditLogs->filterOptions($funcionario),
         );
     }
 
-    public function export(Request $request): StreamedResponse
-    {
-        $filters = $request->validate([
-            'start_date' => ['nullable', 'date_format:Y-m-d'],
-            'end_date' => [
-                'nullable',
-                'date_format:Y-m-d',
-                'after_or_equal:start_date',
-            ],
-        ]);
+    /**
+     * Exporta o histórico com os mesmos filtros da listagem.
+     */
+    public function export(
+        Request $request,
+        AuditLogService $auditLogs,
+    ): StreamedResponse {
+        $filters = $request->validate($this->filterRules());
 
         /** @var Funcionario $funcionario */
         $funcionario = $request->user();
 
-        $tarefaIds = TaskQueryBuilder::forFuncionario($funcionario)
-            ->pluck('ID_tarefa');
-
-        $query = HistoricoTarefa::query()
-            ->with('funcionario')
-            ->whereIn('ID_tarefa', $tarefaIds);
-
-        if (! empty($filters['start_date'])) {
-            $query->whereDate(
-                'created_at',
-                '>=',
-                $filters['start_date']
-            );
-        }
-
-        if (! empty($filters['end_date'])) {
-            $query->whereDate(
-                'created_at',
-                '<=',
-                $filters['end_date']
-            );
-        }
+        $query = $auditLogs->historyQuery(
+            $funcionario,
+            $filters,
+        );
 
         $filename = 'historico-'.now()->format('Y-m-d-His').'.csv';
 
-        return response()->streamDownload(function () use ($query): void {
-            $output = fopen('php://output', 'w');
+        return response()->streamDownload(
+            function () use ($query): void {
+                $output = fopen('php://output', 'w');
 
-            // BOM para melhorar a abertura de caracteres acentuados no Excel.
-            fwrite($output, "\xEF\xBB\xBF");
+                if ($output === false) {
+                    return;
+                }
 
-            fputcsv($output, [
-                'ID',
-                'Data',
-                'Usuário',
-                'Ação',
-                'Detalhes',
-            ], ';');
+                // BOM para compatibilidade com caracteres acentuados no Excel.
+                fwrite($output, "\xEF\xBB\xBF");
 
-            $query->orderBy('created_at')
-                ->chunk(500, function ($logs) use ($output): void {
-                    foreach ($logs as $log) {
-                        /** @var HistoricoTarefa $log */
-                        $user = $log->funcionario
-                            ? trim(
-                                $log->funcionario->nome.' '.
-                                $log->funcionario->sobrenome
-                            )
-                            : 'Sistema';
+                fputcsv($output, [
+                    'ID',
+                    'Data',
+                    'Usuário',
+                    'Ação',
+                    'Detalhes',
+                    'Tarefa',
+                    'Projeto',
+                    'Equipe',
+                    'Gestor',
+                    'Status',
+                ], ';');
 
-                        fputcsv($output, [
-                            $log->ID_historico,
-                            $log->created_at?->format('Y-m-d H:i:s') ?? '',
-                            $user,
-                            $log->acao,
-                            $log->detalhes ?? '',
-                        ], ';');
-                    }
-                });
+                $query->orderBy('created_at')
+                    ->orderBy('ID_historico')
+                    ->chunk(500, function ($logs) use ($output): void {
+                        foreach ($logs as $log) {
+                            /** @var HistoricoTarefa $log */
+                            $task = $log->tarefa;
 
-            fclose($output);
-        }, $filename, [
-            'Content-Type' => 'text/csv; charset=UTF-8',
-        ]);
+                            $user = $log->funcionario
+                                ? trim(
+                                    $log->funcionario->nome.' '.
+                                    $log->funcionario->sobrenome,
+                                )
+                                : 'Sistema';
+
+                            $manager = $task?->gestor
+                                ? trim(
+                                    $task->gestor->nome.' '.
+                                    $task->gestor->sobrenome,
+                                )
+                                : '';
+
+                            fputcsv($output, [
+                                $log->ID_historico,
+                                $log->created_at?->format('Y-m-d H:i:s') ?? '',
+                                $user,
+                                $log->acao,
+                                $log->detalhes ?? '',
+                                $task?->nome ?? '',
+                                $task?->projeto?->nome ?? '',
+                                $task?->equipe?->nome ?? '',
+                                $manager,
+                                $task?->status?->nome_status ?? '',
+                            ], ';');
+                        }
+                    });
+
+                fclose($output);
+            },
+            $filename,
+            [
+                'Content-Type' => 'text/csv; charset=UTF-8',
+            ],
+        );
     }
 }
