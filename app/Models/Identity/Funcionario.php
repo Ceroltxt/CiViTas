@@ -14,6 +14,7 @@ use App\Models\Task\Subtarefa;
 use App\Models\Task\Tarefa;
 use App\Models\Team\Equipe;
 use App\Models\Workspace\Workspace;
+use Illuminate\Contracts\Auth\MustVerifyEmail;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Attributes\Hidden;
 use Illuminate\Database\Eloquent\Collection;
@@ -38,7 +39,7 @@ use Laravel\Sanctum\HasApiTokens;
     'ID_cargo',
 ])]
 #[Hidden(['senha'])]
-class Funcionario extends Authenticatable
+class Funcionario extends Authenticatable implements MustVerifyEmail
 {
     use HasApiTokens, Notifiable;
 
@@ -63,6 +64,7 @@ class Funcionario extends Authenticatable
     {
         return [
             'data_nascimento' => 'date',
+            'email_verified_at' => 'datetime',
             'pontos_totais' => 'integer',
             'senha' => 'hashed',
         ];
@@ -145,11 +147,24 @@ class Funcionario extends Authenticatable
         return AppProfile::fromCargoName($this->cargo?->nome_cargo);
     }
 
+    public function workspaceRole(): ?AppProfile
+    {
+        if (! app()->bound('workspace_id')) {
+            return null;
+        }
+
+        $role = DB::table('workspace_funcionario')
+            ->where('workspace_id', app('workspace_id'))
+            ->where('matricula_funcionario', $this->getKey())
+            ->value('role');
+
+        return $role === null ? null : AppProfile::tryFrom((string) $role);
+    }
+
     public function workspaceProfile(): AppProfile
     {
-        if (app()->bound('workspace_role')) {
-            return AppProfile::tryFrom((string) app('workspace_role'))
-                ?? AppProfile::Colaborador;
+        if (app()->bound('workspace_id')) {
+            return $this->workspaceRole() ?? AppProfile::Colaborador;
         }
 
         return $this->profile();
@@ -169,10 +184,10 @@ class Funcionario extends Authenticatable
      */
     public function permissionSlugs(): SupportCollection
     {
-        if (app()->bound('workspace_role')) {
-            $role = (string) app('workspace_role');
+        if (app()->bound('workspace_id')) {
+            $role = $this->workspaceRole();
 
-            return collect(Permissions::forWorkspaceRole($role));
+            return collect($role ? Permissions::forWorkspaceRole($role->value) : []);
         }
 
         $this->loadMissing('cargo.permissoes');

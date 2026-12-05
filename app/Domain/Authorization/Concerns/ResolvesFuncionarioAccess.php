@@ -13,6 +13,23 @@ use App\Models\Team\Equipe;
  */
 trait ResolvesFuncionarioAccess
 {
+    protected function belongsToActiveWorkspace(
+        Funcionario $funcionario,
+        Projeto|Equipe|Tarefa $resource
+    ): bool {
+        return app()->bound('workspace_id')
+            && $funcionario->workspaceRole() !== null
+            && $resource->workspace_id !== null
+            && (int) $resource->workspace_id === (int) app('workspace_id');
+    }
+
+    protected function isWorkspaceMember(
+        Funcionario $funcionario
+    ): bool {
+        return app()->bound('workspace_id')
+            && $funcionario->workspaceRole() !== null;
+    }
+
     protected function profile(Funcionario $funcionario): AppProfile
     {
         return $funcionario->workspaceProfile();
@@ -35,16 +52,17 @@ trait ResolvesFuncionarioAccess
 
     protected function managesProject(Funcionario $funcionario, ?Projeto $projeto): bool
     {
-        if ($projeto === null) {
+        if ($projeto === null || ! $this->belongsToActiveWorkspace($funcionario, $projeto)) {
             return false;
         }
 
-        return (int) $projeto->ID_matricula_admin === (int) $funcionario->matricula_funcionario;
+        return (int) $projeto->ID_matricula_admin === (int) $funcionario->matricula_funcionario
+            || (int) $projeto->matricula_gestor === (int) $funcionario->matricula_funcionario;
     }
 
     protected function managesTeam(Funcionario $funcionario, ?Equipe $equipe): bool
     {
-        if ($equipe === null) {
+        if ($equipe === null || ! $this->belongsToActiveWorkspace($funcionario, $equipe)) {
             return false;
         }
 
@@ -53,11 +71,12 @@ trait ResolvesFuncionarioAccess
 
     protected function belongsToProjectTeam(Funcionario $funcionario, ?Projeto $projeto): bool
     {
-        if ($projeto === null) {
+        if ($projeto === null || ! $this->belongsToActiveWorkspace($funcionario, $projeto)) {
             return false;
         }
 
         return $projeto->equipes()
+            ->where('equipe.workspace_id', app('workspace_id'))
             ->whereHas(
                 'membros',
                 fn ($query) => $query->where(
@@ -70,7 +89,7 @@ trait ResolvesFuncionarioAccess
 
     protected function isMemberOfTeam(Funcionario $funcionario, ?Equipe $equipe): bool
     {
-        if ($equipe === null) {
+        if ($equipe === null || ! $this->belongsToActiveWorkspace($funcionario, $equipe)) {
             return false;
         }
 
@@ -103,6 +122,10 @@ trait ResolvesFuncionarioAccess
      */
     protected function canViewTaskInScope(Funcionario $funcionario, Tarefa $tarefa): bool
     {
+        if ($tarefa->pessoal) {
+            return $this->ownsPersonalTask($funcionario, $tarefa);
+        }
+
         if ($this->isAdmin($funcionario)) {
             return true;
         }
@@ -145,6 +168,10 @@ trait ResolvesFuncionarioAccess
      */
     protected function canMutateTaskInScope(Funcionario $funcionario, Tarefa $tarefa): bool
     {
+        if ($tarefa->pessoal) {
+            return $this->ownsPersonalTask($funcionario, $tarefa);
+        }
+
         if ($this->isAdmin($funcionario)) {
             return true;
         }
@@ -170,6 +197,10 @@ trait ResolvesFuncionarioAccess
      */
     protected function canEditOrDeleteTask(Funcionario $funcionario, Tarefa $tarefa): bool
     {
+        if ($tarefa->pessoal) {
+            return $this->ownsPersonalTask($funcionario, $tarefa);
+        }
+
         if ($this->isAdmin($funcionario)) {
             return true;
         }

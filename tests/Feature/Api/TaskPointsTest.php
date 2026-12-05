@@ -4,6 +4,7 @@ use App\Application\Gamification\TaskPointsService;
 use App\Models\Gamification\PontosUsuario;
 use App\Models\Identity\Funcionario;
 use App\Models\Task\Tarefa;
+use App\Models\Workspace\Workspace;
 use Database\Seeders\DatabaseSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 
@@ -11,6 +12,12 @@ uses(RefreshDatabase::class);
 
 beforeEach(function () {
     $this->seed(DatabaseSeeder::class);
+
+    $workspace = Workspace::query()
+        ->where('nome', 'Workspace Padrão')
+        ->firstOrFail();
+
+    $this->withHeader('X-Workspace-Id', (string) $workspace->id);
 
     $this->tarefa = Tarefa::query()
         ->where('nome', 'Fiscalizar obra da Nova Praça Central')

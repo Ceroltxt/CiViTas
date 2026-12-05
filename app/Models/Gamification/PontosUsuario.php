@@ -4,11 +4,13 @@ namespace App\Models\Gamification;
 
 use App\Models\Identity\Funcionario;
 use App\Models\Task\Tarefa;
+use App\Models\Workspace\Workspace;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
 #[Fillable([
+    'workspace_id',
     'pontos',
     'acao',
     'data',
@@ -28,6 +30,7 @@ class PontosUsuario extends Model
     protected function casts(): array
     {
         return [
+            'workspace_id' => 'integer',
             'pontos' => 'integer',
             'data' => 'datetime',
         ];
@@ -41,5 +44,10 @@ class PontosUsuario extends Model
     public function tarefa(): BelongsTo
     {
         return $this->belongsTo(Tarefa::class, 'ID_tarefa', 'ID_tarefa');
+    }
+
+    public function workspace(): BelongsTo
+    {
+        return $this->belongsTo(Workspace::class, 'workspace_id');
     }
 }

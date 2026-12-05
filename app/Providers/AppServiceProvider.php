@@ -3,8 +3,6 @@
 namespace App\Providers;
 
 use App\Database\PostgresConnection;
-use App\Events\Identity\FuncionarioRegistered;
-use App\Listeners\Identity\SendWelcomeEmailListener;
 use App\Models\Identity\Funcionario;
 use App\Models\Project\Projeto;
 use App\Models\Task\Tarefa;
@@ -14,20 +12,19 @@ use App\Policies\Project\ProjetoPolicy;
 use App\Policies\Task\TarefaPolicy;
 use App\Policies\Team\EquipePolicy;
 use Carbon\CarbonImmutable;
+use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Database\Connection;
+use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
 use Illuminate\Support\Facades\Date;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Gate;
+use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\ServiceProvider;
 use Illuminate\Validation\Rules\Password;
 
 class AppServiceProvider extends ServiceProvider
 {
-    /**
-     * Register any application services.
-     */
     public function register(): void
     {
         Connection::resolverFor(
@@ -43,14 +40,11 @@ class AppServiceProvider extends ServiceProvider
         );
     }
 
-    /**
-     * Bootstrap any application services.
-     */
     public function boot(): void
     {
         $this->registerPolicies();
         $this->configureDefaults();
-        $this->registerEvents();
+        $this->configureRateLimiters();
     }
 
     protected function registerPolicies(): void
@@ -61,17 +55,6 @@ class AppServiceProvider extends ServiceProvider
         Gate::policy(Funcionario::class, FuncionarioPolicy::class);
     }
 
-    protected function registerEvents(): void
-    {
-        Event::listen(
-            FuncionarioRegistered::class,
-            SendWelcomeEmailListener::class,
-        );
-    }
-
-    /**
-     * Configure default behaviors for production-ready applications.
-     */
     protected function configureDefaults(): void
     {
         JsonResource::withoutWrapping();
@@ -91,5 +74,62 @@ class AppServiceProvider extends ServiceProvider
                 ->uncompromised()
             : null,
         );
+    }
+
+    protected function configureRateLimiters(): void
+    {
+        RateLimiter::for('email-verification-resend', function (Request $request) {
+            $email = $request->input('email');
+
+            $normalizedEmail = is_string($email)
+                ? mb_strtolower(trim($email))
+                : '';
+
+            return [
+                Limit::perMinute(5)
+                    ->by('ip:'.$request->ip()),
+
+                Limit::perMinute(1)
+                    ->by('email:'.hash('sha256', $normalizedEmail)),
+
+                Limit::perHour(5)
+                    ->by('hourly-email:'.hash('sha256', $normalizedEmail)),
+            ];
+        });
+
+        RateLimiter::for('password-reset-request', function (Request $request) {
+            $email = $request->input('email');
+
+            $normalizedEmail = is_string($email)
+                ? mb_strtolower(trim($email))
+                : '';
+
+            return [
+                Limit::perMinute(5)
+                    ->by('ip:'.$request->ip()),
+
+                Limit::perMinute(1)
+                    ->by('email:'.hash('sha256', $normalizedEmail)),
+
+                Limit::perHour(5)
+                    ->by('hourly-email:'.hash('sha256', $normalizedEmail)),
+            ];
+        });
+
+        RateLimiter::for('password-reset-submit', function (Request $request) {
+            $email = $request->input('email');
+
+            $normalizedEmail = is_string($email)
+                ? mb_strtolower(trim($email))
+                : '';
+
+            return [
+                Limit::perMinute(10)
+                    ->by('ip:'.$request->ip()),
+
+                Limit::perMinute(5)
+                    ->by('email:'.hash('sha256', $normalizedEmail)),
+            ];
+        });
     }
 }

@@ -24,11 +24,12 @@ class CreateProjectRequest extends FormRequest
         return [
             'nome' => ['required', 'string', 'max:200'],
             'descricao' => ['nullable', 'string', 'max:2000'],
+            'meta' => ['sometimes', 'nullable', 'string', 'max:500'],
             'prioridade' => ['sometimes', 'required', 'string', 'in:alta,media,baixa'],
             'data_inicio' => ['nullable', 'date'],
             'data_previsao_fim' => ['nullable', 'date'],
-            'gestores' => ['required', 'array', 'size:1'],
-            'gestores.0' => [
+            'gestores' => ['sometimes', 'nullable', 'array', 'list', 'max:1'],
+            'gestores.*' => [
                 'required',
                 'integer',
                 Rule::exists('workspace_funcionario', 'matricula_funcionario')

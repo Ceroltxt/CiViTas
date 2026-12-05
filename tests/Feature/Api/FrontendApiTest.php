@@ -16,6 +16,12 @@ function actingAsColaborador(): Funcionario
     $funcionario = Funcionario::query()->where('email', 'ana@civitas.test')->firstOrFail();
     Sanctum::actingAs($funcionario);
 
+    $workspace = $funcionario->workspaces()
+        ->where('workspaces.nome', 'Workspace Padrão')
+        ->firstOrFail();
+
+    test()->withHeader('X-Workspace-Id', (string) $workspace->id);
+
     return $funcionario;
 }
 

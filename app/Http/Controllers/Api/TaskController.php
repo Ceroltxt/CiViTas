@@ -74,9 +74,7 @@ class TaskController extends Controller
 
             if ($projetoId) {
                 $projeto = Projeto::query()
-                    ->whereHas('equipes', function ($query) use ($workspaceId) {
-                        $query->where('equipe.workspace_id', $workspaceId);
-                    })
+                    ->where('workspace_id', $workspaceId)
                     ->find($projetoId);
 
                 if (! $projeto) {
@@ -96,6 +94,14 @@ class TaskController extends Controller
                         'ID_equipe' => 'A equipe não pertence ao workspace ativo.',
                     ]);
                 }
+            }
+
+            if ($projeto) {
+                Gate::authorize('update', $projeto);
+            }
+
+            if ($equipe) {
+                Gate::authorize('update', $equipe);
             }
 
             if ($projeto && $equipe) {
@@ -141,6 +147,7 @@ class TaskController extends Controller
             ->firstOrFail();
 
         $tarefa = Tarefa::query()->create([
+            'workspace_id' => $workspaceId,
             'nome' => $dados['nome'],
             'descricao' => $dados['descricao'] ?? null,
             'prioridade' => $dados['prioridade'],
@@ -212,11 +219,16 @@ class TaskController extends Controller
 
             Gate::authorize('updateStatus', $task);
 
+            if ($request->validated('context') === 'project-kanban') {
+                Gate::authorize('moveOnProjectBoard', $task);
+            }
+
             /** @var Funcionario $funcionario */
             $funcionario = $request->user();
 
             $perfil = $funcionario->workspaceProfile();
             $isGestor = $perfil === AppProfile::Gestor;
+            $canApprove = in_array($perfil, [AppProfile::Admin, AppProfile::Gestor], true);
             $isColaborador = $perfil === AppProfile::Colaborador;
 
             $statusSlug = $request->validated('status');
@@ -289,12 +301,12 @@ class TaskController extends Controller
                     }
                 }
 
-                // Apenas o gestor pode aprovar a conclusão de tarefas de trabalho.
+                // Administradores e gestores autorizados podem aprovar tarefas.
                 if ($statusSlug === 'concluido') {
                     abort_unless(
-                        $isGestor,
+                        $canApprove,
                         403,
-                        'Somente o gestor pode aprovar a conclusão desta tarefa.'
+                        'Somente administradores e gestores autorizados podem aprovar esta tarefa.'
                     );
                 }
             }
@@ -354,6 +366,11 @@ class TaskController extends Controller
         /** @var Funcionario $funcionario */
         $funcionario = $request->user();
 
+        abort_unless(
+            (int) $subtask->ID_tarefa === (int) $task->ID_tarefa,
+            404
+        );
+
         $subtask->concluida = ! $subtask->concluida;
         $subtask->save();
 
@@ -402,58 +419,143 @@ class TaskController extends Controller
 
     public function update(UpdateTaskRequest $request, Tarefa $task): TaskResource
     {
-        Gate::authorize('update', $task);
+        return DB::transaction(function () use ($request, $task): TaskResource {
+            $task = Tarefa::query()
+                ->whereKey($task->getKey())
+                ->lockForUpdate()
+                ->firstOrFail();
 
-        /** @var Funcionario $funcionario */
-        $funcionario = $request->user();
+            Gate::authorize('update', $task);
 
-        $data = $request->validated();
+            /** @var Funcionario $funcionario */
+            $funcionario = $request->user();
 
-        if (array_key_exists('nome', $data)) {
-            $task->nome = $data['nome'];
-        }
-        if (array_key_exists('descricao', $data)) {
-            $task->descricao = $data['descricao'];
-        }
-        if (array_key_exists('prioridade', $data)) {
-            $task->prioridade = $data['prioridade'];
-            $task->pontos_base = match ($data['prioridade']) {
-                'alta' => 200,
-                'media' => 100,
-                default => 50,
-            };
-        }
-        if (array_key_exists('data_prazo', $data)) {
-            $task->data_prazo = $data['data_prazo'];
-        }
-        if (array_key_exists('ID_projeto', $data)) {
-            $task->ID_projeto = $data['ID_projeto'];
-        }
-        if (array_key_exists('ID_equipe', $data)) {
-            $task->ID_equipe = $data['ID_equipe'];
-        }
+            $data = $request->validated();
 
-        if (array_key_exists('data_fechamento_automatico', $data)) {
-            $task->data_fechamento_automatico = $data['data_fechamento_automatico'];
-        }
+            $projetoId = array_key_exists('ID_projeto', $data)
+                ? $data['ID_projeto']
+                : $task->ID_projeto;
 
-        $task->save();
+            $equipeId = array_key_exists('ID_equipe', $data)
+                ? $data['ID_equipe']
+                : $task->ID_equipe;
 
-        if (array_key_exists('matricula_colaborador', $data)) {
-            $colaboradores = array_filter((array) $data['matricula_colaborador']);
-            if (! empty($colaboradores)) {
-                $task->colaboradores()->sync($colaboradores);
+            if ($task->pessoal) {
+                if ($projetoId || $equipeId) {
+                    throw ValidationException::withMessages([
+                        'ID_projeto' => 'Tarefas pessoais não podem possuir projeto ou equipe.',
+                    ]);
+                }
+
+                if (array_key_exists('matricula_colaborador', $data)) {
+                    $colaboradores = array_map(
+                        'intval',
+                        (array) $data['matricula_colaborador']
+                    );
+
+                    if (! empty($colaboradores) &&
+                        $colaboradores !== [(int) $task->matricula_gestor]) {
+                        throw ValidationException::withMessages([
+                            'matricula_colaborador' => 'Tarefas pessoais pertencem exclusivamente ao criador.',
+                        ]);
+                    }
+
+                    unset($data['matricula_colaborador']);
+                }
+            } else {
+                if (! $projetoId && ! $equipeId) {
+                    throw ValidationException::withMessages([
+                        'ID_projeto' => 'Informe um projeto ou uma equipe.',
+                    ]);
+                }
+
+                if ($projetoId && $equipeId) {
+                    $associada = Projeto::query()
+                        ->where('workspace_id', app('workspace_id'))
+                        ->where('ID_projeto', $projetoId)
+                        ->whereHas('equipes', fn ($query) => $query
+                            ->where('equipe.workspace_id', app('workspace_id'))
+                            ->where('equipe.ID_equipe', $equipeId))
+                        ->exists();
+
+                    if (! $associada) {
+                        throw ValidationException::withMessages([
+                            'ID_equipe' => 'A equipe não está associada ao projeto.',
+                        ]);
+                    }
+                }
+
+                if (
+                    (int) $projetoId !== (int) $task->ID_projeto
+                    || (int) $equipeId !== (int) $task->ID_equipe
+                    || ! empty($data['matricula_colaborador'])
+                ) {
+                    Gate::authorize('assign', $task);
+
+                    if ($projetoId) {
+                        $projeto = Projeto::query()
+                            ->where('workspace_id', app('workspace_id'))
+                            ->findOrFail($projetoId);
+
+                        Gate::authorize('update', $projeto);
+                    }
+
+                    if ($equipeId) {
+                        $equipe = Equipe::query()
+                            ->where('workspace_id', app('workspace_id'))
+                            ->findOrFail($equipeId);
+
+                        Gate::authorize('update', $equipe);
+                    }
+                }
             }
-        }
 
-        HistoricoTarefa::query()->create([
-            'acao' => 'Tarefa atualizada',
-            'detalhes' => "Dados da tarefa atualizados por {$funcionario->nome}",
-            'ID_tarefa' => $task->ID_tarefa,
-            'matricula_funcionario' => $funcionario->matricula_funcionario,
-        ]);
+            if (array_key_exists('nome', $data)) {
+                $task->nome = $data['nome'];
+            }
+            if (array_key_exists('descricao', $data)) {
+                $task->descricao = $data['descricao'];
+            }
+            if (array_key_exists('prioridade', $data)) {
+                $task->prioridade = $data['prioridade'];
+                $task->pontos_base = match ($data['prioridade']) {
+                    'alta' => 200,
+                    'media' => 100,
+                    default => 50,
+                };
+            }
+            if (array_key_exists('data_prazo', $data)) {
+                $task->data_prazo = $data['data_prazo'];
+            }
+            if (array_key_exists('ID_projeto', $data)) {
+                $task->ID_projeto = $data['ID_projeto'];
+            }
+            if (array_key_exists('ID_equipe', $data)) {
+                $task->ID_equipe = $data['ID_equipe'];
+            }
 
-        return new TaskResource($task->fresh(['status', 'colaboradores', 'subtarefas', 'historico.funcionario']));
+            if (array_key_exists('data_fechamento_automatico', $data)) {
+                $task->data_fechamento_automatico = $data['data_fechamento_automatico'];
+            }
+
+            $task->save();
+
+            if (array_key_exists('matricula_colaborador', $data)) {
+                $colaboradores = array_filter((array) $data['matricula_colaborador']);
+                if (! empty($colaboradores)) {
+                    $task->colaboradores()->sync($colaboradores);
+                }
+            }
+
+            HistoricoTarefa::query()->create([
+                'acao' => 'Tarefa atualizada',
+                'detalhes' => "Dados da tarefa atualizados por {$funcionario->nome}",
+                'ID_tarefa' => $task->ID_tarefa,
+                'matricula_funcionario' => $funcionario->matricula_funcionario,
+            ]);
+
+            return new TaskResource($task->fresh(['status', 'colaboradores', 'subtarefas', 'historico.funcionario']));
+        });
     }
 
     public function destroy(Tarefa $task): JsonResponse

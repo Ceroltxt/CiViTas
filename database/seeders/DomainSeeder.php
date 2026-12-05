@@ -20,21 +20,13 @@ class DomainSeeder extends Seeder
 {
     public function run(): void
     {
-        $statuses = [
-            'a-fazer',
-            'em-andamento',
-            'em-revisao',
-            'validar',
-            'bloqueado',
-            'atrasado',
-            'concluido',
-            'pausado',
-            'cancelado',
-        ];
-
-        foreach ($statuses as $status) {
-            StatusTarefa::query()->firstOrCreate(['nome_status' => $status]);
+        if (! app()->environment(['local', 'testing'])) {
+            throw new \RuntimeException(
+                'Dados demonstrativos permitidos apenas em ambiente local ou de testes.'
+            );
         }
+
+        $this->call(ReferenceSeeder::class);
 
         $departamento = Departamento::query()->firstOrCreate(['nome_departamento' => 'Engenharia']);
         $cargoColaborador = Cargo::query()->firstOrCreate(['nome_cargo' => 'Desenvolvedor']);
@@ -97,12 +89,26 @@ class DomainSeeder extends Seeder
             ],
         );
 
+        if (app()->environment('local', 'testing')) {
+            Funcionario::query()
+                ->whereIn('email', [
+                    'ana@civitas.test',
+                    'gestor@civitas.test',
+                    'admin@civitas.test',
+                    'juliana@civitas.test',
+                ])
+                ->whereNull('email_verified_at')
+                ->update([
+                    'email_verified_at' => now(),
+                ]);
+        }
+
         // Workspace padrão para os dados de desenvolvimento e testes.
         $workspace = Workspace::query()->firstOrCreate([
             'nome' => 'Workspace Padrão',
         ]);
 
-        $funcionarios = Funcionario::query()->with('cargo')->get();
+        $funcionarios = Funcionario::query()->whereIn('email', ['ana@civitas.test', 'gestor@civitas.test', 'admin@civitas.test', 'juliana@civitas.test'])->with('cargo')->get();
 
         foreach ($funcionarios as $funcionario) {
             $role = match ($funcionario->profile()) {
@@ -125,7 +131,7 @@ class DomainSeeder extends Seeder
         }
 
         $projeto = Projeto::query()->updateOrCreate(
-            ['nome' => 'Nova Praça Central'],
+            ['nome' => 'Nova Praça Central', 'workspace_id' => $workspace->id],
             [
                 'descricao' => 'Construção e fiscalização da nova praça central.',
                 'prioridade' => 'alta',
@@ -137,7 +143,7 @@ class DomainSeeder extends Seeder
         );
 
         $equipe = Equipe::query()->updateOrCreate(
-            ['nome' => 'Obras e Infraestrutura'],
+            ['nome' => 'Obras e Infraestrutura', 'workspace_id' => $workspace->id],
             [
                 'pontos_totais' => 500,
                 'matricula_gestor' => $gestor->matricula_funcionario,
@@ -154,7 +160,7 @@ class DomainSeeder extends Seeder
         $statusAtrasado = StatusTarefa::query()->where('nome_status', 'atrasado')->firstOrFail();
 
         $tarefa = Tarefa::query()->updateOrCreate(
-            ['nome' => 'Fiscalizar obra da Nova Praça Central'],
+            ['nome' => 'Fiscalizar obra da Nova Praça Central', 'workspace_id' => $workspace->id],
             [
                 'descricao' => 'Fiscalizar o andamento da obra, verificando materiais e medição.',
                 'pontos_base' => 200,
@@ -192,7 +198,7 @@ class DomainSeeder extends Seeder
         ]);
 
         Tarefa::query()->updateOrCreate(
-            ['nome' => 'Agendar férias'],
+            ['nome' => 'Agendar férias', 'workspace_id' => $workspace->id],
             [
                 'descricao' => 'Solicitar férias no RH.',
                 'pontos_base' => 0,
@@ -205,7 +211,7 @@ class DomainSeeder extends Seeder
         );
 
         Tarefa::query()->updateOrCreate(
-            ['nome' => 'Cotar peças para ônibus'],
+            ['nome' => 'Cotar peças para ônibus', 'workspace_id' => $workspace->id],
             [
                 'descricao' => 'Cotação de peças para frota municipal.',
                 'pontos_base' => 100,
@@ -220,7 +226,7 @@ class DomainSeeder extends Seeder
         )->colaboradores()->syncWithoutDetaching([$colaborador->matricula_funcionario]);
 
         Tarefa::query()->updateOrCreate(
-            ['nome' => 'Auditar processos atrasados de alvarás'],
+            ['nome' => 'Auditar processos atrasados de alvarás', 'workspace_id' => $workspace->id],
             [
                 'descricao' => 'Verificar processos parados.',
                 'pontos_base' => 150,
@@ -235,7 +241,7 @@ class DomainSeeder extends Seeder
         )->colaboradores()->syncWithoutDetaching([$colaborador->matricula_funcionario]);
 
         Tarefa::query()->updateOrCreate(
-            ['nome' => 'Aprovar projeto de novos postes'],
+            ['nome' => 'Aprovar projeto de novos postes', 'workspace_id' => $workspace->id],
             [
                 'descricao' => 'Aprovação de expansão de iluminação.',
                 'pontos_base' => 300,

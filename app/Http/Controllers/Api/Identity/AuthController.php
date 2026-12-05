@@ -6,10 +6,12 @@ use App\Application\Identity\Auth\LoginAction;
 use App\Application\Identity\Auth\LogoutAction;
 use App\Application\Identity\Auth\PasswordResetAction;
 use App\Application\Identity\Auth\RegisterAction;
+use App\Application\Identity\Auth\ResendVerificationAction;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Identity\ForgotPasswordRequest;
 use App\Http\Requests\Identity\LoginRequest;
 use App\Http\Requests\Identity\RegisterRequest;
+use App\Http\Requests\Identity\ResendVerificationRequest;
 use App\Http\Requests\Identity\ResetPasswordRequest;
 use App\Http\Resources\Identity\FuncionarioResource;
 use Illuminate\Http\JsonResponse;
@@ -29,7 +31,7 @@ class AuthController extends Controller
         );
 
         return response()->json([
-            'message' => 'Conta criada com sucesso! Faça seu login para acessar o sistema.',
+            'message' => 'Conta criada com sucesso! Confirme seu e-mail antes de realizar o login.',
             'funcionario' => new FuncionarioResource($result['funcionario']),
         ], 201);
     }
@@ -46,6 +48,19 @@ class AuthController extends Controller
             'token' => $result['token'],
             'token_type' => 'Bearer',
             'funcionario' => new FuncionarioResource($result['funcionario']),
+        ]);
+    }
+
+    public function resendVerification(
+        ResendVerificationRequest $request,
+        ResendVerificationAction $resendVerificationAction
+    ): JsonResponse {
+        $resendVerificationAction->execute(
+            $request->validated('email')
+        );
+
+        return response()->json([
+            'message' => 'Se o e-mail estiver cadastrado e ainda não tiver sido confirmado, um novo link de confirmação será enviado.',
         ]);
     }
 

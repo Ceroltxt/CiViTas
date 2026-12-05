@@ -3,6 +3,7 @@
 use App\Domain\Authorization\AppProfile;
 use App\Models\Gamification\PontosUsuario;
 use App\Models\Identity\Funcionario;
+use App\Models\Workspace\Workspace;
 use Database\Seeders\DatabaseSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Cache;
@@ -12,6 +13,12 @@ uses(RefreshDatabase::class);
 
 beforeEach(function () {
     $this->seed(DatabaseSeeder::class);
+
+    $workspace = Workspace::query()
+        ->where('nome', 'Workspace Padrão')
+        ->firstOrFail();
+
+    $this->withHeader('X-Workspace-Id', (string) $workspace->id);
 });
 
 function actingAsGestorDashboard(): Funcionario
@@ -76,6 +83,7 @@ test('ranking mensal inclui colaboradores com pontuação positiva e negativa', 
     $inicioMes = now()->startOfMonth();
 
     PontosUsuario::query()->create([
+        'workspace_id' => Workspace::query()->where('nome', 'Workspace Padrão')->firstOrFail()->id,
         'pontos' => 5,
         'acao' => 'Teste de ranking',
         'data' => $inicioMes->copy()->addDay(),
@@ -84,6 +92,7 @@ test('ranking mensal inclui colaboradores com pontuação positiva e negativa', 
     ]);
 
     PontosUsuario::query()->create([
+        'workspace_id' => Workspace::query()->where('nome', 'Workspace Padrão')->firstOrFail()->id,
         'pontos' => -2,
         'acao' => 'Teste de penalidade',
         'data' => $inicioMes->copy()->addDays(2),
@@ -144,6 +153,7 @@ test('ranking mensal mantém as pontuações de cada mês independentes', functi
     $mesAnterior = $mesAtual->copy()->subMonth();
 
     PontosUsuario::query()->create([
+        'workspace_id' => Workspace::query()->where('nome', 'Workspace Padrão')->firstOrFail()->id,
         'pontos' => 7,
         'acao' => 'Teste ranking mês atual',
         'data' => $mesAtual->copy()->addDay(),
@@ -152,6 +162,7 @@ test('ranking mensal mantém as pontuações de cada mês independentes', functi
     ]);
 
     PontosUsuario::query()->create([
+        'workspace_id' => Workspace::query()->where('nome', 'Workspace Padrão')->firstOrFail()->id,
         'pontos' => 3,
         'acao' => 'Teste ranking mês anterior',
         'data' => $mesAnterior->copy()->addDay(),
@@ -215,6 +226,14 @@ test('ranking mensal compartilha posições em caso de empate', function () {
             'ID_cargo' => $cargo,
         ]);
 
+        $workspace = Workspace::query()
+            ->where('nome', 'Workspace Padrão')
+            ->firstOrFail();
+
+        $terceiro->workspaces()->attach($workspace->id, [
+            'role' => AppProfile::Colaborador->value,
+        ]);
+
         $colaboradores->push($terceiro->load('cargo'));
     }
 
@@ -227,6 +246,7 @@ test('ranking mensal compartilha posições em caso de empate', function () {
 
     foreach ([0 => 10, 1 => 10, 2 => 5] as $indice => $pontos) {
         PontosUsuario::query()->create([
+            'workspace_id' => Workspace::query()->where('nome', 'Workspace Padrão')->firstOrFail()->id,
             'pontos' => $pontos,
             'acao' => 'Teste de empate',
             'data' => $mes->copy()->addDay(),

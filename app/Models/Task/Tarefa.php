@@ -6,6 +6,7 @@ use App\Models\Gamification\PontosUsuario;
 use App\Models\Identity\Funcionario;
 use App\Models\Project\Projeto;
 use App\Models\Team\Equipe;
+use App\Models\Workspace\Workspace;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -13,6 +14,7 @@ use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 
 #[Fillable([
+    'workspace_id',
     'nome',
     'descricao',
     'pontos_base',
@@ -46,6 +48,7 @@ class Tarefa extends Model
     protected function casts(): array
     {
         return [
+            'workspace_id' => 'integer',
             'pontos_base' => 'integer',
             'data_inicio' => 'date',
             'data_prazo' => 'date',
@@ -108,5 +111,10 @@ class Tarefa extends Model
     public function pontos(): HasMany
     {
         return $this->hasMany(PontosUsuario::class, 'ID_tarefa', 'ID_tarefa');
+    }
+
+    public function workspace(): BelongsTo
+    {
+        return $this->belongsTo(Workspace::class, 'workspace_id');
     }
 }

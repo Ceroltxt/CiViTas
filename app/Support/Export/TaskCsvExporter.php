@@ -4,7 +4,6 @@ namespace App\Support\Export;
 
 use App\Models\Task\Tarefa;
 use Illuminate\Database\Eloquent\Builder;
-use Illuminate\Support\Facades\Gate;
 use Symfony\Component\HttpFoundation\StreamedResponse;
 
 class TaskCsvExporter
@@ -25,16 +24,7 @@ class TaskCsvExporter
                 'equipe.membros',
             ])
             ->where('pessoal', false)
-            ->where(function (Builder $query) use ($workspaceId) {
-                $query->whereHas('equipe', function (Builder $equipe) use ($workspaceId) {
-                    $equipe->where('workspace_id', $workspaceId);
-                })->orWhere(function (Builder $query) use ($workspaceId) {
-                    $query->whereNull('ID_equipe')
-                        ->whereHas('projeto.equipes', function (Builder $equipe) use ($workspaceId) {
-                            $equipe->where('workspace_id', $workspaceId);
-                        });
-                });
-            })
+            ->where('workspace_id', $workspaceId)
             ->where(function (Builder $query) use ($startDate, $endDate) {
                 $query->where(function (Builder $ativa) use ($startDate, $endDate) {
                     $ativa->whereNotNull('data_inicio')
@@ -47,7 +37,7 @@ class TaskCsvExporter
             });
 
         return response()->streamDownload(
-            function () use ($query) {
+            WorkspaceExportContext::wrap(function ($gate) use ($query) {
                 $output = fopen('php://output', 'w');
 
                 // BOM para facilitar a abertura do CSV no Excel.
@@ -69,11 +59,11 @@ class TaskCsvExporter
                     'subtarefas',
                 ], ';', '"', '');
 
-                $query->chunkById(500, function ($tarefas) use ($output) {
+                $query->chunkById(500, function ($tarefas) use ($gate, $output) {
                     foreach ($tarefas as $tarefa) {
                         // A consulta já limita o workspace; aqui verificamos
                         // também a permissão individual do usuário.
-                        if (! Gate::allows('view', $tarefa)) {
+                        if (! $gate->allows('view', $tarefa)) {
                             continue;
                         }
 
@@ -112,7 +102,7 @@ class TaskCsvExporter
                 }, 'ID_tarefa');
 
                 fclose($output);
-            },
+            }),
             'tarefas-'.now()->format('Y-m-d-His').'.csv',
             [
                 'Content-Type' => 'text/csv; charset=UTF-8',

@@ -7,92 +7,151 @@ use App\Models\Identity\Funcionario;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
+use Throwable;
 
 class PasswordResetAction
 {
     /**
-     * Envia o link com token de redefinição de senha se o usuário existir.
+     * Envia o link de redefinição caso o usuário exista.
      */
     public function sendResetLink(string $email): void
     {
         $normalizedEmail = mb_strtolower(trim($email));
 
-        $funcionario = Funcionario::query()
-            ->where('email', $normalizedEmail)
-            ->first();
+        $resetData = DB::transaction(function () use ($normalizedEmail): ?array {
+            $funcionario = Funcionario::query()
+                ->where('email', $normalizedEmail)
+                ->lockForUpdate()
+                ->first();
 
-        // Se o funcionário não existir, encerra sem expor erro para mitigar enumeração de contas
-        if ($funcionario === null) {
+            if ($funcionario === null) {
+                return null;
+            }
+
+            $plainToken = Str::random(64);
+
+            DB::table('password_reset_tokens')->updateOrInsert(
+                ['email' => $normalizedEmail],
+                [
+                    'token' => Hash::make($plainToken),
+                    'created_at' => now(),
+                ]
+            );
+
+            return [
+                'funcionario' => $funcionario,
+                'token' => $plainToken,
+            ];
+        });
+
+        if ($resetData === null) {
             return;
         }
 
-        $plainToken = Str::random(64);
-
-        DB::table('password_reset_tokens')->updateOrInsert(
-            ['email' => $normalizedEmail],
-            [
-                'token' => Hash::make($plainToken),
-                'created_at' => now(),
-            ]
-        );
-
-        Mail::to($funcionario->email)->send(new ResetPasswordMail($funcionario, $plainToken));
+        try {
+            Mail::to($resetData['funcionario']->email)->send(
+                new ResetPasswordMail(
+                    $resetData['funcionario'],
+                    $resetData['token']
+                )
+            );
+        } catch (Throwable $exception) {
+            Log::error('Falha no envio do e-mail de recuperação de senha.', [
+                'matricula_funcionario' => $resetData['funcionario']->getKey(),
+                'exception_type' => get_class($exception),
+            ]);
+        }
     }
 
     /**
-     * Valida o token e atualiza a senha do funcionário, revogando sessões anteriores.
+     * Redefine a senha e revoga os tokens anteriores atomicamente.
      */
-    public function resetPassword(string $email, string $token, string $newPassword): void
-    {
+    public function resetPassword(
+        string $email,
+        string $token,
+        string $newPassword
+    ): void {
         $normalizedEmail = mb_strtolower(trim($email));
 
-        $record = DB::table('password_reset_tokens')
-            ->where('email', $normalizedEmail)
-            ->first();
+        $error = DB::transaction(function () use (
+            $normalizedEmail,
+            $token,
+            $newPassword
+        ): ?array {
+            $funcionario = Funcionario::query()
+                ->where('email', $normalizedEmail)
+                ->lockForUpdate()
+                ->first();
 
-        if ($record === null) {
-            throw ValidationException::withMessages([
-                'email' => ['Este token de redefinição de senha é inválido ou já foi utilizado.'],
-            ]);
+            if ($funcionario === null) {
+                return [
+                    'email' => [
+                        'Este token de redefinição de senha é inválido ou já foi utilizado.',
+                    ],
+                ];
+            }
+
+            $record = DB::table('password_reset_tokens')
+                ->where('email', $normalizedEmail)
+                ->lockForUpdate()
+                ->first();
+
+            if ($record === null) {
+                return [
+                    'email' => [
+                        'Este token de redefinição de senha é inválido ou já foi utilizado.',
+                    ],
+                ];
+            }
+
+            if (
+                $record->created_at === null
+                || Carbon::parse($record->created_at)
+                    ->addMinutes(60)
+                    ->lte(now())
+            ) {
+                DB::table('password_reset_tokens')
+                    ->where('email', $normalizedEmail)
+                    ->delete();
+
+                return [
+                    'token' => [
+                        'Este link de redefinição expirou. Por favor, solicite um novo.',
+                    ],
+                ];
+            }
+
+            if (! Hash::check($token, $record->token)) {
+                return [
+                    'token' => [
+                        'O token de redefinição informado é inválido.',
+                    ],
+                ];
+            }
+
+            $funcionario->senha = $newPassword;
+
+            if (! $funcionario->saveOrFail()) {
+                throw new \RuntimeException(
+                    'Não foi possível atualizar a senha do funcionário.'
+                );
+            }
+
+            DB::table('password_reset_tokens')
+                ->where('email', $normalizedEmail)
+                ->delete();
+
+            $funcionario->tokens()->delete();
+
+            return null;
+        });
+
+        if ($error !== null) {
+            throw ValidationException::withMessages($error);
         }
-
-        $createdAt = Carbon::parse($record->created_at);
-        if ($createdAt->addMinutes(60)->isPast()) {
-            DB::table('password_reset_tokens')->where('email', $normalizedEmail)->delete();
-            throw ValidationException::withMessages([
-                'token' => ['Este link de redefinição expirou. Por favor, solicite um novo.'],
-            ]);
-        }
-
-        if (! Hash::check($token, $record->token)) {
-            throw ValidationException::withMessages([
-                'token' => ['O token de redefinição informado é inválido.'],
-            ]);
-        }
-
-        $funcionario = Funcionario::query()
-            ->where('email', $normalizedEmail)
-            ->first();
-
-        if ($funcionario === null) {
-            throw ValidationException::withMessages([
-                'email' => ['Usuário não encontrado.'],
-            ]);
-        }
-
-        // Atualiza a senha (o cast 'hashed' do Funcionario cuidará da criptografia)
-        $funcionario->senha = $newPassword;
-        $funcionario->save();
-
-        // Remove o token utilizado
-        DB::table('password_reset_tokens')
-            ->where('email', $normalizedEmail)
-            ->delete();
-
-        // Revoga todos os tokens Sanctum do funcionário para deslogar sessões antigas
-        $funcionario->tokens()->delete();
     }
 }

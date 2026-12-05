@@ -14,13 +14,20 @@ class WorkspaceInvite extends Model
         'token',
         'expires_at',
         'accepted_at',
+        'declined_at',
+        'revoked_at',
+        'invited_by',
     ];
+
+    protected $hidden = ['token'];
 
     protected function casts(): array
     {
         return [
             'expires_at' => 'datetime',
             'accepted_at' => 'datetime',
+            'declined_at' => 'datetime',
+            'revoked_at' => 'datetime',
         ];
     }
 

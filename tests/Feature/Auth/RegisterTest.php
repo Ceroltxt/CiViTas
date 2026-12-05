@@ -13,7 +13,7 @@ beforeEach(function () {
     $this->seed(DatabaseSeeder::class);
 });
 
-test('new user can register successfully with valid cpf, receives welcome task and welcome email', function () {
+test('new user can register without a global role or workspace', function () {
     Mail::fake();
 
     $response = $this->postJson(route('api.auth.register'), [
@@ -27,21 +27,29 @@ test('new user can register successfully with valid cpf, receives welcome task a
     $response->assertCreated()
         ->assertJsonStructure(['message', 'funcionario'])
         ->assertJsonPath('funcionario.email', 'carlos.novo@gmail.com')
-        ->assertJsonPath('funcionario.app_role', 'admin')
         ->assertJsonPath('funcionario.cpf', '11144477735');
 
-    $funcionario = Funcionario::query()->where('email', 'carlos.novo@gmail.com')->first();
-    expect($funcionario)->not()->toBeNull();
+    $funcionario = Funcionario::query()
+        ->where('email', 'carlos.novo@gmail.com')
+        ->firstOrFail();
+
     expect($funcionario->CPF)->toBe('11144477735');
+    expect($funcionario->ID_cargo)->toBeNull();
+    expect($funcionario->email_verified_at)->toBeNull();
+    expect($funcionario->hasVerifiedEmail())->toBeFalse();
+    expect($funcionario->workspaces()->count())->toBe(0);
 
-    // Verificação da tarefa de boas-vindas criada automaticamente
-    $welcomeTask = Tarefa::query()->where('matricula_gestor', $funcionario->matricula_funcionario)->first();
-    expect($welcomeTask)->not()->toBeNull();
-    expect($welcomeTask->nome)->toContain('Boas-vindas');
+    expect(
+        Tarefa::query()
+            ->where('matricula_gestor', $funcionario->matricula_funcionario)
+            ->exists()
+    )->toBeFalse();
 
-    // Verificação do envio do e-mail de boas-vindas
+    Mail::assertSentCount(1);
+
     Mail::assertSent(WelcomeMail::class, function (WelcomeMail $mail) use ($funcionario) {
-        return $mail->hasTo('carlos.novo@gmail.com') && $mail->funcionario->matricula_funcionario === $funcionario->matricula_funcionario;
+        return $mail->hasTo('carlos.novo@gmail.com')
+            && $mail->funcionario->matricula_funcionario === $funcionario->matricula_funcionario;
     });
 });
 

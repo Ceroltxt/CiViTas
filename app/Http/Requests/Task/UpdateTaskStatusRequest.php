@@ -3,6 +3,7 @@
 namespace App\Http\Requests\Task;
 
 use Illuminate\Foundation\Http\FormRequest;
+use Illuminate\Validation\Rule;
 
 class UpdateTaskStatusRequest extends FormRequest
 {
@@ -17,7 +18,16 @@ class UpdateTaskStatusRequest extends FormRequest
     public function rules(): array
     {
         return [
-            'status' => ['required', 'string', 'exists:status_tarefa,nome_status'],
+            'status' => [
+                'required',
+                'string',
+                'exists:status_tarefa,nome_status',
+                Rule::when(
+                    $this->input('context') === 'project-kanban',
+                    ['in:a-fazer,em-andamento,em-revisao,concluido']
+                ),
+            ],
+            'context' => ['sometimes', 'string', 'in:project-kanban'],
         ];
     }
 

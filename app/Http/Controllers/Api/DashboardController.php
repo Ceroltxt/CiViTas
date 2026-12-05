@@ -62,7 +62,8 @@ class DashboardController extends Controller
 
         $mes = $validado['month'] ?? $mesAtual->format('Y-m');
 
-        $cacheKey = "dashboard_ranking_{$mes}";
+        $workspaceId = app('workspace_id');
+        $cacheKey = "dashboard_ranking_ws_{$workspaceId}_{$mes}";
 
         $data = Cache::remember(
             $cacheKey,

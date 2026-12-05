@@ -16,6 +16,12 @@ uses(RefreshDatabase::class);
 beforeEach(function () {
     $this->seed(DatabaseSeeder::class);
 
+    $workspace = Workspace::query()
+        ->where('nome', 'Workspace Padrão')
+        ->firstOrFail();
+
+    $this->withHeader('X-Workspace-Id', (string) $workspace->id);
+
     $this->gestor = Funcionario::query()
         ->where('email', 'gestor@civitas.test')
         ->firstOrFail();

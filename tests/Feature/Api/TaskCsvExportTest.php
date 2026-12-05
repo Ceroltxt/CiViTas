@@ -14,6 +14,12 @@ uses(RefreshDatabase::class);
 
 beforeEach(function () {
     $this->seed(DatabaseSeeder::class);
+
+    $workspace = Workspace::query()
+        ->where('nome', 'Workspace Padrão')
+        ->firstOrFail();
+
+    $this->withHeader('X-Workspace-Id', (string) $workspace->id);
 });
 
 test('gestor can export workspace tasks as CSV', function () {
@@ -104,6 +110,7 @@ test('export does not include tasks directly assigned to another workspace team'
     ]);
 
     Tarefa::query()->create([
+        'workspace_id' => $outroWorkspace->id,
         'nome' => 'Tarefa exclusiva do outro workspace',
         'descricao' => 'Não deve aparecer na exportação atual.',
         'prioridade' => 'media',
@@ -156,6 +163,7 @@ test('export includes tasks that were in progress during the selected period', f
         ->firstOrFail();
 
     Tarefa::query()->create([
+        'workspace_id' => $workspace->id,
         'nome' => 'Tarefa iniciada antes e concluída durante o período',
         'prioridade' => 'media',
         'data_inicio' => '2026-10-01',

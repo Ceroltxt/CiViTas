@@ -11,7 +11,15 @@ class ProjectProgressCalculator
     public static function forProject(Projeto $projeto): int
     {
         /** @var Collection<int, Tarefa> $tarefas */
-        $tarefas = $projeto->tarefas;
+        if (! app()->bound('workspace_id')
+            || (int) $projeto->workspace_id !== (int) app('workspace_id')) {
+            return 0;
+        }
+
+        $tarefas = $projeto->tarefas->filter(
+            fn (Tarefa $tarefa) => (int) $tarefa->workspace_id === (int) app('workspace_id')
+                && ! $tarefa->pessoal
+        );
 
         if ($tarefas->isEmpty()) {
             return 0;

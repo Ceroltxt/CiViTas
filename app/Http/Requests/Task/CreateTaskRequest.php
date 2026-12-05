@@ -3,6 +3,7 @@
 namespace App\Http\Requests\Task;
 
 use Illuminate\Foundation\Http\FormRequest;
+use Illuminate\Validation\Rule;
 
 class CreateTaskRequest extends FormRequest
 {
@@ -21,14 +22,14 @@ class CreateTaskRequest extends FormRequest
             'descricao' => ['nullable', 'string', 'max:2000'],
             'prioridade' => ['required', 'string', 'in:alta,media,baixa'],
             'data_prazo' => ['required', 'date', 'after_or_equal:today'],
-            'ID_projeto' => ['nullable', 'integer', 'exists:projeto,ID_projeto'],
-            'ID_equipe' => ['nullable', 'integer', 'exists:equipe,ID_equipe'],
+            'ID_projeto' => ['nullable', 'integer', Rule::exists('projeto', 'ID_projeto')->where('workspace_id', app('workspace_id'))],
+            'ID_equipe' => ['nullable', 'integer', Rule::exists('equipe', 'ID_equipe')->where('workspace_id', app('workspace_id'))],
             'matricula_colaborador' => ['nullable', 'array'],
             'matricula_colaborador.*' => [
                 'required',
                 'integer',
                 'distinct',
-                'exists:funcionario,matricula_funcionario',
+                Rule::exists('workspace_funcionario', 'matricula_funcionario')->where('workspace_id', app('workspace_id')),
             ],
             'pessoal' => ['nullable', 'boolean'],
             'subtarefas' => ['nullable', 'array'],

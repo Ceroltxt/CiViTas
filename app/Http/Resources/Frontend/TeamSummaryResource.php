@@ -2,6 +2,7 @@
 
 namespace App\Http\Resources\Frontend;
 
+use App\Models\Task\Tarefa;
 use App\Models\Team\Equipe;
 use App\Support\Frontend\ProjectProgressCalculator;
 use Illuminate\Http\Request;
@@ -15,10 +16,11 @@ class TeamSummaryResource extends JsonResource
      */
     public function toArray(Request $request): array
     {
-        $taskCount = $this->projetos()
-            ->withCount('tarefas')
-            ->get()
-            ->sum('tarefas_count');
+        $taskCount = Tarefa::query()
+            ->where('workspace_id', app('workspace_id'))
+            ->where('ID_equipe', $this->ID_equipe)
+            ->where('pessoal', false)
+            ->count();
 
         return [
             'id' => (string) $this->ID_equipe,

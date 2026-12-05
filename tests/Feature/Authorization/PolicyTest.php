@@ -7,6 +7,7 @@ use App\Models\Organization\Cargo;
 use App\Models\Project\Projeto;
 use App\Models\Task\Tarefa;
 use App\Models\Team\Equipe;
+use App\Models\Workspace\Workspace;
 use Database\Seeders\AuthorizationSeeder;
 use Database\Seeders\DomainSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -17,6 +18,12 @@ uses(RefreshDatabase::class);
 beforeEach(function () {
     $this->seed(AuthorizationSeeder::class);
     $this->seed(DomainSeeder::class);
+
+    $workspace = Workspace::query()
+        ->where('nome', 'Workspace Padrão')
+        ->firstOrFail();
+
+    app()->instance('workspace_id', $workspace->id);
 });
 
 function funcionarioByEmail(string $email): Funcionario
@@ -38,8 +45,25 @@ test('operational cargo names like RH are colaborador profile without assign', f
         'ID_cargo' => $rhCargo->ID_cargo,
     ]);
 
-    expect($funcionario->profile())->toBe(AppProfile::Colaborador)
-        ->and($funcionario->hasPermission(Permissions::TASKS_VIEW))->toBeTrue()
+    $workspaceId = app('workspace_id');
+
+    expect($funcionario->hasPermission(Permissions::TASKS_VIEW))->toBeFalse();
+
+    app()->forgetInstance('workspace_id');
+
+    try {
+        expect($funcionario->profile())->toBe(AppProfile::Colaborador)
+            ->and($funcionario->hasPermission(Permissions::TASKS_VIEW))->toBeTrue()
+            ->and($funcionario->hasPermission(Permissions::TASKS_ASSIGN))->toBeFalse();
+    } finally {
+        app()->instance('workspace_id', $workspaceId);
+    }
+
+    $funcionario->workspaces()->attach($workspaceId, [
+        'role' => AppProfile::Colaborador->value,
+    ]);
+
+    expect($funcionario->hasPermission(Permissions::TASKS_VIEW))->toBeTrue()
         ->and($funcionario->hasPermission(Permissions::TASKS_ASSIGN))->toBeFalse();
 });
 

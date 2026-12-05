@@ -17,53 +17,56 @@ use App\Http\Controllers\Api\TaskCsvImportController;
 use App\Http\Controllers\Api\TeamController;
 use App\Http\Controllers\Api\WorkspaceController;
 use App\Http\Controllers\Api\WorkspaceInviteController;
-use App\Models\Identity\Funcionario;
-use App\Models\Team\Equipe;
-use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Route;
 
 Route::get('/status', StatusController::class)->name('status');
-Route::get('/temp-users', function () {
-    return Funcionario::select('matricula_funcionario', 'nome', 'sobrenome')->get();
-});
-Route::post('/teams-test', function (Request $request) {
-    try {
-        $data = $request->all();
-        $team = Equipe::create([
-            'nome' => $data['nome'],
-            'matricula_gestor' => $data['matricula_gestor'],
-            'pontos_totais' => 0,
-        ]);
-        if (! empty($data['ID_projeto'])) {
-            $team->projetos()->attach($data['ID_projeto']);
-        }
-        if (! empty($data['membros'])) {
-            $team->membros()->sync($data['membros']);
-        }
-
-        return $team;
-    } catch (Exception $e) {
-        return response()->json(['error' => $e->getMessage(), 'trace' => $e->getTraceAsString()], 500);
-    }
-});
 
 Route::prefix('auth')->name('auth.')->group(function () {
-    Route::post('/login', [AuthController::class, 'login'])->name('login');
-    Route::post('/register', [AuthController::class, 'register'])->name('register');
-    Route::post('/forgot-password', [AuthController::class, 'forgotPassword'])->name('forgot-password');
-    Route::post('/reset-password', [AuthController::class, 'resetPassword'])->name('reset-password');
+    Route::post('/login', [AuthController::class, 'login'])
+        ->name('login');
+
+    Route::post('/register', [AuthController::class, 'register'])
+        ->name('register');
+
+    Route::post('/resend-verification', [AuthController::class, 'resendVerification'])
+        ->middleware('throttle:email-verification-resend')
+        ->name('resend-verification');
+
+    Route::post('/forgot-password', [AuthController::class, 'forgotPassword'])
+        ->middleware('throttle:password-reset-request')
+        ->name('forgot-password');
+
+    Route::post('/reset-password', [AuthController::class, 'resetPassword'])
+        ->middleware('throttle:password-reset-submit')
+        ->name('reset-password');
 
     Route::middleware('auth:sanctum')->group(function () {
-        Route::get('/me', [AuthController::class, 'me'])->name('me');
-        Route::post('/logout', [AuthController::class, 'logout'])->name('logout');
+        Route::get('/me', [AuthController::class, 'me'])
+            ->middleware('email.verified')
+            ->name('me');
+
+        Route::post('/logout', [AuthController::class, 'logout'])
+            ->name('logout');
     });
 });
 
 Route::middleware('auth:sanctum')->group(function () {
+    Route::post('/logout', [AuthController::class, 'logout'])
+        ->name('logout');
+});
+
+Route::middleware(['auth:sanctum', 'email.verified'])->group(function () {
     Route::get('/workspaces', [WorkspaceController::class, 'index'])->name('workspaces.index');
+    Route::post('/workspaces', [WorkspaceController::class, 'store'])->name('workspaces.store');
+    Route::patch('/workspaces/{workspace}', [WorkspaceController::class, 'update'])->name('workspaces.update');
+    Route::delete('/workspaces/{workspace}', [WorkspaceController::class, 'destroy'])->name('workspaces.destroy');
+    Route::get('/workspace/members', [WorkspaceInviteController::class, 'members'])->name('workspace.members');
     Route::get('/invites', [WorkspaceInviteController::class, 'index'])->name('invites.index');
     Route::post('/invites', [WorkspaceInviteController::class, 'store'])->name('invites.store');
-    Route::post('/invites/{token}/accept', [WorkspaceInviteController::class, 'accept'])->name('invites.accept');
+    Route::get('/invites/received', [WorkspaceInviteController::class, 'received'])->name('invites.received');
+    Route::post('/invites/{id}/accept', [WorkspaceInviteController::class, 'accept'])->whereNumber('id')->name('invites.accept');
+    Route::post('/invites/{id}/decline', [WorkspaceInviteController::class, 'decline'])->whereNumber('id')->name('invites.decline');
+    Route::delete('/invites/{id}', [WorkspaceInviteController::class, 'destroy'])->whereNumber('id')->name('invites.destroy');
 
     Route::get('/me', [MeController::class, 'show'])->name('me.summary');
     Route::get('/me/current-project', [MeController::class, 'currentProject'])->name('me.current-project');

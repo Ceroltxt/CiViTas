@@ -10,7 +10,11 @@ class DatabaseSeeder extends Seeder
     {
         $this->call([
             AuthorizationSeeder::class,
-            DomainSeeder::class,
+            ReferenceSeeder::class,
         ]);
+
+        if (app()->environment(['local', 'testing'])) {
+            $this->call(DomainSeeder::class);
+        }
     }
 }

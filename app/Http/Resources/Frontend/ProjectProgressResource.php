@@ -7,6 +7,7 @@ use App\Models\Team\Equipe;
 use App\Support\Frontend\ProjectProgressCalculator;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
+use Illuminate\Support\Facades\Gate;
 
 /** @mixin Projeto */
 class ProjectProgressResource extends JsonResource
@@ -20,6 +21,7 @@ class ProjectProgressResource extends JsonResource
             'id' => (string) $this->ID_projeto,
             'name' => $this->nome,
             'description' => $this->descricao,
+            'meta' => $this->meta,
             'prioridade' => $this->prioridade ?? 'media',
             'ativo' => (bool) $this->ativo,
             'status' => $this->ativo ? 'ativo' : 'concluido',
@@ -37,7 +39,14 @@ class ProjectProgressResource extends JsonResource
             'color' => ProjectProgressCalculator::colorForId($this->ID_projeto),
             'teams' => $this->whenLoaded(
                 'equipes',
-                fn () => $this->equipes->map(fn (Equipe $equipe) => new ProjectTeamResource($equipe, $this->resource)),
+                fn () => $this->equipes
+                    ->filter(
+                        fn (Equipe $equipe) => $request->user()
+                            && Gate::forUser($request->user())
+                                ->allows('view', $equipe)
+                    )
+                    ->values()
+                    ->map(fn (Equipe $equipe) => new ProjectTeamResource($equipe, $this->resource)),
             ),
         ];
     }

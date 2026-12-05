@@ -5,10 +5,10 @@ namespace App\Mail\Identity;
 use App\Models\Identity\Funcionario;
 use Illuminate\Bus\Queueable;
 use Illuminate\Mail\Mailable;
-use Illuminate\Mail\Mailables\Attachment;
 use Illuminate\Mail\Mailables\Content;
 use Illuminate\Mail\Mailables\Envelope;
 use Illuminate\Queue\SerializesModels;
+use Illuminate\Support\Facades\URL;
 
 class WelcomeMail extends Mailable
 {
@@ -21,27 +21,35 @@ class WelcomeMail extends Mailable
     public function envelope(): Envelope
     {
         return new Envelope(
-            subject: "Bem-vindo ao CiViTas, {$this->funcionario->nome}!",
+            subject: 'Confirme seu e-mail — CiViTas',
         );
     }
 
     public function content(): Content
     {
+        $expiresInMinutes = 60;
+
+        $verificationUrl = URL::temporarySignedRoute(
+            'verification.verify',
+            now()->addMinutes($expiresInMinutes),
+            [
+                'id' => $this->funcionario->getKey(),
+                'hash' => sha1(
+                    $this->funcionario->getEmailForVerification()
+                ),
+            ]
+        );
+
         return new Content(
             view: 'emails.welcome',
             with: [
-                'funcionario' => $this->funcionario,
                 'nome' => $this->funcionario->nome,
-                'departamento' => $this->funcionario->departamento?->nome_departamento ?? 'Equipe Geral',
-                'cargo' => $this->funcionario->cargo?->nome_cargo ?? 'Colaborador',
-                'loginUrl' => config('app.url').'/login',
+                'verificationUrl' => $verificationUrl,
+                'expiresInMinutes' => $expiresInMinutes,
             ],
         );
     }
 
-    /**
-     * @return array<int, Attachment>
-     */
     public function attachments(): array
     {
         return [];

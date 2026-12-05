@@ -14,11 +14,11 @@ class AppRoleResolver
 
     public static function resolveFromFuncionario(Funcionario $funcionario): string
     {
-        return $funcionario->profile()->label();
+        return $funcionario->workspaceProfile()->label();
     }
 
     public static function appRoleKey(Funcionario $funcionario): string
     {
-        return $funcionario->profile()->value;
+        return $funcionario->workspaceProfile()->value;
     }
 }

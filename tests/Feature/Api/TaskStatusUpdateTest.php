@@ -5,14 +5,22 @@ use App\Models\Identity\Funcionario;
 use App\Models\Task\HistoricoTarefa;
 use App\Models\Task\StatusTarefa;
 use App\Models\Task\Tarefa;
+use App\Models\Workspace\Workspace;
 use Database\Seeders\DatabaseSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
 use Laravel\Sanctum\Sanctum;
 
 uses(RefreshDatabase::class);
 
 beforeEach(function () {
     $this->seed(DatabaseSeeder::class);
+
+    $workspace = Workspace::query()
+        ->where('nome', 'Workspace Padrão')
+        ->firstOrFail();
+
+    $this->withHeader('X-Workspace-Id', (string) $workspace->id);
 });
 
 function actingAsColaboradorForTask(): Funcionario
@@ -228,4 +236,313 @@ test('rollback mantem tarefa fechada se a penalidade falhar', function () {
             ->where('ID_tarefa', $tarefa->ID_tarefa)
             ->count()
     )->toBe($historicosAntes);
+});
+
+test('admin can approve task in review without duplicating points', function () {
+    $colaborador = actingAsColaboradorForTask();
+
+    $tarefa = Tarefa::query()
+        ->where('nome', 'Fiscalizar obra da Nova Praça Central')
+        ->firstOrFail();
+
+    $tarefa->data_prazo = now()->addDays(5)->toDateString();
+    $tarefa->data_conclusao = null;
+    $tarefa->save();
+
+    $initialPoints = (int) $colaborador->pontos_totais;
+
+    $url = route('api.tasks.update-status', [
+        'task' => $tarefa->ID_tarefa,
+    ]);
+
+    $this->patchJson($url, [
+        'status' => 'concluido',
+    ])->assertOk()
+        ->assertJsonPath('status', 'em-revisao');
+
+    expect((int) $colaborador->fresh()->pontos_totais)
+        ->toBe($initialPoints);
+
+    $admin = Funcionario::query()
+        ->where('email', 'admin@civitas.test')
+        ->firstOrFail();
+
+    Sanctum::actingAs($admin);
+
+    $this->patchJson($url, [
+        'status' => 'concluido',
+    ])->assertOk()
+        ->assertJsonPath('status', 'concluido');
+
+    expect($tarefa->fresh()->data_conclusao)
+        ->not()->toBeNull();
+
+    expect((int) $colaborador->fresh()->pontos_totais)
+        ->toBe($initialPoints + 2);
+
+    $this->patchJson($url, [
+        'status' => 'concluido',
+    ])->assertOk();
+
+    expect((int) $colaborador->fresh()->pontos_totais)
+        ->toBe($initialPoints + 2);
+
+    expect(
+        DB::table('pontos_usuario')
+            ->where(
+                'chave_idempotencia',
+                "conclusao:{$tarefa->ID_tarefa}:{$colaborador->matricula_funcionario}"
+            )
+            ->count()
+    )->toBe(1);
+});
+
+test('admin cannot approve task from another workspace', function () {
+    $admin = Funcionario::query()
+        ->where('email', 'admin@civitas.test')
+        ->firstOrFail();
+
+    Sanctum::actingAs($admin);
+
+    $tarefa = Tarefa::query()
+        ->where('nome', 'Fiscalizar obra da Nova Praça Central')
+        ->firstOrFail();
+
+    $otherWorkspace = Workspace::query()->create([
+        'nome' => 'Outro Workspace',
+    ]);
+
+    $otherWorkspace->usuarios()->attach(
+        $admin->matricula_funcionario,
+        ['role' => 'admin']
+    );
+
+    $statusBefore = $tarefa->ID_status_tarefa;
+
+    $this->withHeader(
+        'X-Workspace-Id',
+        (string) $otherWorkspace->id
+    )->patchJson(
+        route('api.tasks.update-status', [
+            'task' => $tarefa->ID_tarefa,
+        ]),
+        ['status' => 'concluido']
+    )->assertForbidden();
+
+    expect($tarefa->fresh()->ID_status_tarefa)
+        ->toBe($statusBefore);
+});
+
+test('gestor outside task scope cannot approve task', function () {
+    $gestor = Funcionario::query()
+        ->where('email', 'juliana@civitas.test')
+        ->firstOrFail();
+
+    $tarefa = Tarefa::query()
+        ->where('nome', 'Fiscalizar obra da Nova Praça Central')
+        ->firstOrFail();
+
+    DB::table('workspace_funcionario')
+        ->where('workspace_id', $tarefa->workspace_id)
+        ->where('matricula_funcionario', $gestor->matricula_funcionario)
+        ->update(['role' => 'gestor']);
+
+    Sanctum::actingAs($gestor);
+
+    $statusBefore = $tarefa->ID_status_tarefa;
+
+    $this->patchJson(
+        route('api.tasks.update-status', [
+            'task' => $tarefa->ID_tarefa,
+        ]),
+        ['status' => 'concluido']
+    )->assertForbidden();
+
+    expect($tarefa->fresh()->ID_status_tarefa)
+        ->toBe($statusBefore);
+});
+
+test('project kanban allows workspace admin', function () {
+    $admin = Funcionario::query()
+        ->where('email', 'admin@civitas.test')
+        ->firstOrFail();
+
+    Sanctum::actingAs($admin);
+
+    $tarefa = Tarefa::query()
+        ->where('nome', 'Fiscalizar obra da Nova Praça Central')
+        ->firstOrFail();
+
+    expect($tarefa->projeto)->not()->toBeNull();
+
+    $this->patchJson(
+        route('api.tasks.update-status', ['task' => $tarefa->ID_tarefa]),
+        [
+            'status' => 'em-revisao',
+            'context' => 'project-kanban',
+        ]
+    )->assertOk()
+        ->assertJsonPath('status', 'em-revisao');
+
+    expect($tarefa->fresh()->status->nome_status)
+        ->toBe('em-revisao');
+});
+
+test('project kanban allows assigned project gestor', function () {
+    $gestor = Funcionario::query()
+        ->where('email', 'gestor@civitas.test')
+        ->firstOrFail();
+
+    Sanctum::actingAs($gestor);
+
+    $tarefa = Tarefa::query()
+        ->where('nome', 'Fiscalizar obra da Nova Praça Central')
+        ->firstOrFail();
+
+    $projeto = $tarefa->projeto;
+    expect($projeto)->not()->toBeNull();
+
+    $projeto->matricula_gestor = $gestor->matricula_funcionario;
+    $projeto->save();
+
+    $this->patchJson(
+        route('api.tasks.update-status', ['task' => $tarefa->ID_tarefa]),
+        [
+            'status' => 'em-revisao',
+            'context' => 'project-kanban',
+        ]
+    )->assertOk()
+        ->assertJsonPath('status', 'em-revisao');
+
+    expect($tarefa->fresh()->status->nome_status)
+        ->toBe('em-revisao');
+});
+
+test('project kanban rejects assigned colaborador', function () {
+    actingAsColaboradorForTask();
+
+    $tarefa = Tarefa::query()
+        ->where('nome', 'Fiscalizar obra da Nova Praça Central')
+        ->firstOrFail();
+
+    $statusBefore = $tarefa->ID_status_tarefa;
+
+    $this->patchJson(
+        route('api.tasks.update-status', ['task' => $tarefa->ID_tarefa]),
+        [
+            'status' => 'em-revisao',
+            'context' => 'project-kanban',
+        ]
+    )->assertForbidden();
+
+    expect($tarefa->fresh()->ID_status_tarefa)
+        ->toBe($statusBefore);
+});
+
+test('project kanban rejects gestor who only manages the task', function () {
+    $gestor = Funcionario::query()
+        ->where('email', 'juliana@civitas.test')
+        ->firstOrFail();
+
+    $tarefa = Tarefa::query()
+        ->where('nome', 'Fiscalizar obra da Nova Praça Central')
+        ->firstOrFail();
+
+    DB::table('workspace_funcionario')
+        ->where('workspace_id', $tarefa->workspace_id)
+        ->where('matricula_funcionario', $gestor->matricula_funcionario)
+        ->update(['role' => 'gestor']);
+
+    $projeto = $tarefa->projeto;
+    expect($projeto)->not()->toBeNull();
+
+    $responsavel = Funcionario::query()
+        ->where('email', 'gestor@civitas.test')
+        ->firstOrFail();
+
+    $projeto->matricula_gestor = $responsavel->matricula_funcionario;
+    $projeto->save();
+
+    $tarefa->matricula_gestor = $gestor->matricula_funcionario;
+    $tarefa->save();
+
+    Sanctum::actingAs($gestor);
+
+    $statusBefore = $tarefa->ID_status_tarefa;
+
+    $this->patchJson(
+        route('api.tasks.update-status', ['task' => $tarefa->ID_tarefa]),
+        [
+            'status' => 'em-revisao',
+            'context' => 'project-kanban',
+        ]
+    )->assertForbidden();
+
+    expect($tarefa->fresh()->ID_status_tarefa)
+        ->toBe($statusBefore);
+});
+
+test('project kanban rejects unsupported destinations', function () {
+    $admin = Funcionario::query()
+        ->where('email', 'admin@civitas.test')
+        ->firstOrFail();
+
+    Sanctum::actingAs($admin);
+
+    $tarefa = Tarefa::query()
+        ->where('nome', 'Fiscalizar obra da Nova Praça Central')
+        ->firstOrFail();
+
+    $statusBefore = $tarefa->ID_status_tarefa;
+
+    foreach (['validar', 'atrasado'] as $status) {
+        $this->patchJson(
+            route('api.tasks.update-status', ['task' => $tarefa->ID_tarefa]),
+            [
+                'status' => $status,
+                'context' => 'project-kanban',
+            ]
+        )->assertStatus(422)
+            ->assertJsonValidationErrors(['status']);
+    }
+
+    expect($tarefa->fresh()->ID_status_tarefa)
+        ->toBe($statusBefore);
+});
+
+test('project kanban rejects admin from another workspace', function () {
+    $admin = Funcionario::query()
+        ->where('email', 'admin@civitas.test')
+        ->firstOrFail();
+
+    Sanctum::actingAs($admin);
+
+    $tarefa = Tarefa::query()
+        ->where('nome', 'Fiscalizar obra da Nova Praça Central')
+        ->firstOrFail();
+
+    $workspace = Workspace::query()->create([
+        'nome' => 'Workspace Kanban Isolado',
+    ]);
+
+    $workspace->usuarios()->attach(
+        $admin->matricula_funcionario,
+        ['role' => 'admin']
+    );
+
+    $statusBefore = $tarefa->ID_status_tarefa;
+
+    $this->withHeader(
+        'X-Workspace-Id',
+        (string) $workspace->id
+    )->patchJson(
+        route('api.tasks.update-status', ['task' => $tarefa->ID_tarefa]),
+        [
+            'status' => 'em-revisao',
+            'context' => 'project-kanban',
+        ]
+    )->assertForbidden();
+
+    expect($tarefa->fresh()->ID_status_tarefa)
+        ->toBe($statusBefore);
 });

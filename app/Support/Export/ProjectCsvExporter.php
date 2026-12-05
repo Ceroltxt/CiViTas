@@ -5,7 +5,6 @@ namespace App\Support\Export;
 use App\Models\Project\Projeto;
 use App\Models\Task\Tarefa;
 use Illuminate\Database\Eloquent\Builder;
-use Illuminate\Support\Facades\Gate;
 use Symfony\Component\HttpFoundation\StreamedResponse;
 
 class ProjectCsvExporter
@@ -19,9 +18,7 @@ class ProjectCsvExporter
                 'admin',
                 'equipes',
             ])
-            ->whereHas('equipes', function (Builder $query) use ($workspaceId) {
-                $query->where('workspace_id', $workspaceId);
-            })
+            ->where('workspace_id', $workspaceId)
             ->whereHas('tarefas', function (Builder $query) use (
                 $workspaceId,
                 $startDate,
@@ -36,7 +33,7 @@ class ProjectCsvExporter
             });
 
         return response()->streamDownload(
-            function () use (
+            WorkspaceExportContext::wrap(function ($gate) use (
                 $projects,
                 $workspaceId,
                 $startDate,
@@ -63,14 +60,14 @@ class ProjectCsvExporter
                     'progresso_periodo',
                 ], ';', '"', '');
 
-                $projects->chunkById(200, function ($projetos) use (
+                $projects->chunkById(200, function ($projetos) use ($gate,
                     $output,
                     $workspaceId,
                     $startDate,
                     $endDate
                 ) {
                     foreach ($projetos as $projeto) {
-                        if (! Gate::allows('view', $projeto)) {
+                        if (! $gate->allows('view', $projeto)) {
                             continue;
                         }
 
@@ -90,7 +87,7 @@ class ProjectCsvExporter
                             })
                             ->with('status')
                             ->get()
-                            ->filter(fn (Tarefa $tarefa) => Gate::allows('view', $tarefa));
+                            ->filter(fn (Tarefa $tarefa) => $gate->allows('view', $tarefa));
 
                         $total = $tarefas->count();
 
@@ -139,7 +136,7 @@ class ProjectCsvExporter
                 }, 'ID_projeto');
 
                 fclose($output);
-            },
+            }),
             'projetos-'.now()->format('Y-m-d-His').'.csv',
             [
                 'Content-Type' => 'text/csv; charset=UTF-8',
@@ -156,16 +153,7 @@ class ProjectCsvExporter
     ): void {
         $query
             ->where('pessoal', false)
-            ->where(function (Builder $query) use ($workspaceId) {
-                $query->whereHas('equipe', function (Builder $equipe) use ($workspaceId) {
-                    $equipe->where('workspace_id', $workspaceId);
-                })->orWhere(function (Builder $query) use ($workspaceId) {
-                    $query->whereNull('ID_equipe')
-                        ->whereHas('projeto.equipes', function (Builder $equipe) use ($workspaceId) {
-                            $equipe->where('workspace_id', $workspaceId);
-                        });
-                });
-            })
+            ->where('workspace_id', $workspaceId)
             ->where(function (Builder $query) use ($startDate, $endDate) {
                 $query->where(function (Builder $ativa) use ($startDate, $endDate) {
                     $ativa->whereNotNull('data_inicio')

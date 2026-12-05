@@ -2,7 +2,6 @@
 
 namespace App\Application\Dashboard;
 
-use App\Domain\Authorization\AppProfile;
 use App\Http\Resources\Frontend\UserSummaryResource;
 use App\Models\Gamification\PontosUsuario;
 use App\Models\Identity\Funcionario;
@@ -14,6 +13,7 @@ use App\Support\Frontend\TaskQueryBuilder;
 use Carbon\Carbon;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Gate;
 
 class DashboardService
 {
@@ -100,7 +100,10 @@ class DashboardService
         $inicio = Carbon::createFromFormat('!Y-m', $mes ?? now()->format('Y-m'));
         $fim = $inicio->copy()->addMonth();
 
+        $workspaceId = app('workspace_id');
+
         $pontuacoes = PontosUsuario::query()
+            ->where('workspace_id', $workspaceId)
             ->select('matricula_funcionario')
             ->selectRaw('SUM(pontos) as total_pontos')
             ->where('data', '>=', $inicio)
@@ -109,11 +112,17 @@ class DashboardService
             ->pluck('total_pontos', 'matricula_funcionario');
 
         $colaboradores = Funcionario::query()
+            ->join(
+                'workspace_funcionario as wf',
+                'wf.matricula_funcionario',
+                '=',
+                'funcionario.matricula_funcionario'
+            )
+            ->where('wf.workspace_id', $workspaceId)
+            ->where('wf.role', 'colaborador')
+            ->select('funcionario.*')
             ->with('cargo')
             ->get()
-            ->filter(
-                fn (Funcionario $funcionario) => $funcionario->profile() === AppProfile::Colaborador
-            )
             ->map(function (Funcionario $funcionario) use ($pontuacoes): array {
                 return [
                     'funcionario' => $funcionario,
@@ -152,7 +161,12 @@ class DashboardService
      */
     public function projects(Funcionario $funcionario): Collection
     {
+        if (! app()->bound('workspace_id') || $funcionario->workspaceRole() === null) {
+            return new Collection;
+        }
+
         return Projeto::query()
+            ->where('workspace_id', app('workspace_id'))
             ->where('ativo', '=', DB::raw('true'))
             ->where(function ($query) use ($funcionario): void {
                 $query
@@ -186,24 +200,22 @@ class DashboardService
     public function teams(Funcionario $funcionario): Collection
     {
         $workspaceId = app()->bound('workspace_id') ? app('workspace_id') : null;
-        $role = app()->bound('workspace_role') ? app('workspace_role') : 'colaborador';
-
         $query = Equipe::query();
 
-        if ($workspaceId) {
-            $query->where('workspace_id', $workspaceId);
+        if (! $workspaceId || $funcionario->workspaceRole() === null) {
+            return new Collection;
         }
 
-        if ($role !== 'admin') {
-            $query->where(function ($q) use ($funcionario) {
-                $q->whereHas(
-                    'membros',
-                    fn ($sq) => $sq->where('equipe_funcionario.matricula_funcionario', $funcionario->matricula_funcionario)
-                )->orWhere('matricula_gestor', $funcionario->matricula_funcionario);
-            });
-        }
+        $query->where('workspace_id', $workspaceId);
 
-        return $query->with('membros.cargo')->get();
+        return $query
+            ->with(['membros.cargo', 'gestor', 'projetos'])
+            ->get()
+            ->filter(
+                fn (Equipe $equipe) => Gate::forUser($funcionario)
+                    ->allows('view', $equipe)
+            )
+            ->values();
     }
 
     /**

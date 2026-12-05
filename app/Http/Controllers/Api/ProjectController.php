@@ -8,8 +8,6 @@ use App\Http\Requests\Project\UpdateProjectRequest;
 use App\Http\Resources\Frontend\ProjectProgressResource;
 use App\Models\Identity\Funcionario;
 use App\Models\Project\Projeto;
-use App\Models\Task\Tarefa;
-use App\Models\Team\Equipe;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
@@ -20,15 +18,24 @@ class ProjectController extends Controller
 {
     public function index(Request $request): AnonymousResourceCollection
     {
-        $workspaceId = app()->bound('workspace_id') ? app('workspace_id') : null;
+        Gate::authorize('viewAny', Projeto::class);
+
+        $workspaceId = app('workspace_id');
 
         $projects = Projeto::query()
-            ->when(
-                $workspaceId,
-                fn ($query) => $query->where('workspace_id', $workspaceId)
-            )
-            ->with(['gestor', 'equipes.membros', 'equipes.gestor', 'tarefas'])
-            ->get();
+            ->where('workspace_id', $workspaceId)
+            ->with([
+                'gestor',
+                'equipes' => fn ($query) => $query
+                    ->where('equipe.workspace_id', $workspaceId),
+                'equipes.membros',
+                'equipes.gestor',
+                'tarefas' => fn ($query) => $query
+                    ->where('tarefa.workspace_id', $workspaceId),
+            ])
+            ->get()
+            ->filter(fn (Projeto $project) => Gate::allows('view', $project))
+            ->values();
 
         return ProjectProgressResource::collection($projects);
     }
@@ -45,13 +52,14 @@ class ProjectController extends Controller
             return Projeto::query()->create([
                 'nome' => $data['nome'],
                 'descricao' => $data['descricao'] ?? null,
+                'meta' => $data['meta'] ?? null,
                 'prioridade' => $data['prioridade'] ?? 'media',
                 'data_inicio' => $data['data_inicio'] ?? now(),
                 'data_previsao_fim' => $data['data_previsao_fim'] ?? null,
                 'ativo' => DB::raw('true'),
                 'ID_matricula_admin' => $user->matricula_funcionario,
                 'workspace_id' => app()->bound('workspace_id') ? app('workspace_id') : null,
-                'matricula_gestor' => $data['gestores'][0],
+                'matricula_gestor' => $data['gestores'][0] ?? null,
             ]);
         });
 
@@ -68,11 +76,25 @@ class ProjectController extends Controller
 
         $data = $request->validated();
 
+        if (array_key_exists('gestores', $data)) {
+            abort_unless(
+                app()->bound('workspace_role')
+                    && app('workspace_role') === 'admin',
+                403,
+                'Somente administradores podem alterar o gestor do projeto.'
+            );
+
+            $project->matricula_gestor = $data['gestores'][0] ?? null;
+        }
+
         if (array_key_exists('nome', $data)) {
             $project->nome = $data['nome'];
         }
         if (array_key_exists('descricao', $data)) {
             $project->descricao = $data['descricao'];
+        }
+        if (array_key_exists('meta', $data)) {
+            $project->meta = $data['meta'];
         }
         if (array_key_exists('prioridade', $data)) {
             $project->prioridade = $data['prioridade'];
@@ -94,27 +116,36 @@ class ProjectController extends Controller
         );
     }
 
-    public function destroy(Projeto $project): JsonResponse
+    public function destroy(Request $request, Projeto $project): JsonResponse
     {
         Gate::authorize('delete', $project);
 
+        abort_unless(
+            (int) $project->workspace_id === (int) app('workspace_id'),
+            403
+        );
+
+        $request->validate([
+            'confirmation' => ['required', 'string', 'in:EXCLUIR'],
+        ]);
+
         DB::transaction(function () use ($project) {
-            $project->tarefas()->delete();
+            $project->tarefas()
+                ->where('workspace_id', $project->workspace_id)
+                ->delete();
 
-            foreach ($project->equipes as $equipe) {
-                $equipe->membros()->detach();
-
-                Tarefa::where('ID_equipe', $equipe->ID_equipe)->delete();
-
-                $equipe->projetos()->detach();
-
-                $equipe->delete();
-            }
+            abort_if(
+                $project->tarefas()->exists(),
+                409,
+                'Existem tarefas com vínculos inconsistentes.'
+            );
 
             $project->equipes()->detach();
             $project->delete();
         });
 
-        return response()->json(['message' => 'Projeto excluído com sucesso.']);
+        return response()->json([
+            'message' => 'Projeto excluído com sucesso.',
+        ]);
     }
 }

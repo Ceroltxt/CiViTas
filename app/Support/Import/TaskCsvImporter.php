@@ -10,6 +10,7 @@ use App\Models\Task\Tarefa;
 use App\Models\Team\Equipe;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Validator;
 
 class TaskCsvImporter
@@ -70,7 +71,8 @@ class TaskCsvImporter
         $imported = DB::transaction(function () use (
             $rows,
             $funcionario,
-            $statusId
+            $statusId,
+            $workspaceId
 
         ) {
             $createdTasks = [];
@@ -91,6 +93,7 @@ class TaskCsvImporter
                 };
 
                 $tarefa = Tarefa::query()->create([
+                    'workspace_id' => $workspaceId,
                     'nome' => $row['nome'],
                     'descricao' => $row['descricao'],
                     'prioridade' => $row['prioridade'],
@@ -302,14 +305,12 @@ class TaskCsvImporter
         $team = null;
 
         if (! empty($data['ID_projeto'])) {
-            $project = Projeto::query()->find($data['ID_projeto']);
+            $project = Projeto::query()
+                ->where('workspace_id', $workspaceId)
+                ->find($data['ID_projeto']);
 
             if (! $project) {
-                $errors[] = 'O projeto informado não existe.';
-            } elseif (! $project->equipes()
-                ->where('equipe.workspace_id', $workspaceId)
-                ->exists()) {
-                $errors[] = 'O projeto não pertence ao workspace ativo.';
+                $errors[] = 'O projeto não existe ou não pertence ao workspace ativo.';
             }
         }
 
@@ -321,6 +322,14 @@ class TaskCsvImporter
             if (! $team) {
                 $errors[] = 'A equipe não existe ou não pertence ao workspace ativo.';
             }
+        }
+
+        if ($project && ! Gate::allows('update', $project)) {
+            $errors[] = 'Você não possui autorização para atribuir tarefas a este projeto.';
+        }
+
+        if ($team && ! Gate::allows('update', $team)) {
+            $errors[] = 'Você não possui autorização para atribuir tarefas a esta equipe.';
         }
 
         if ($project && $team) {

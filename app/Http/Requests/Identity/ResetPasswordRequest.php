@@ -34,8 +34,8 @@ class ResetPasswordRequest extends FormRequest
     public function rules(): array
     {
         return [
-            'email' => ['required', 'string', 'email:rfc'],
-            'token' => ['required', 'string'],
+            'email' => ['required', 'string', 'email:rfc', 'max:255'],
+            'token' => ['required', 'string', 'max:64'],
             'password' => ['required', 'string', 'min:8', 'confirmed'],
         ];
     }

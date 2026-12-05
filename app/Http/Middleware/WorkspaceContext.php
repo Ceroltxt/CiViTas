@@ -2,6 +2,8 @@
 
 namespace App\Http\Middleware;
 
+use App\Domain\Authorization\AppProfile;
+use App\Models\Identity\Funcionario;
 use Closure;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -11,49 +13,94 @@ class WorkspaceContext
 {
     public function handle(Request $request, Closure $next): Response
     {
-        // Pega do header ou usa fallback para não quebrar o frontend antigo temporariamente
-        $workspaceId = $request->header('X-Workspace-Id');
+        app()->forgetInstance('workspace_id');
+        app()->forgetInstance('workspace_role');
+
         $user = $request->user();
 
         if (! $user) {
             return $next($request);
         }
 
-        // Rotas globais que não exigem workspace selecionado
-        if ($request->is('api/workspaces*') || $request->is('api/invites/*/accept') || $request->is('api/auth/*')) {
+        if (
+            $request->is('api/workspaces')
+            || (
+                $request->is('api/workspaces/*')
+                && (
+                    (
+                        $request->isMethod('PATCH')
+                        && $request->routeIs('api.workspaces.update', 'workspaces.update')
+                    )
+                    || (
+                        $request->isMethod('DELETE')
+                        && $request->routeIs('api.workspaces.destroy', 'workspaces.destroy')
+                    )
+                )
+            )
+            || (
+                $request->isMethod('GET')
+                && $request->is('api/invites/received')
+            )
+            || (
+                $request->isMethod('POST')
+                && $request->is(
+                    'api/invites/*/accept',
+                    'api/invites/*/decline'
+                )
+            )
+            || $request->is('api/auth/*')
+            || $request->is('api/logout')
+            || $request->is('api/status')
+        ) {
             return $next($request);
         }
-        if (! $workspaceId) {
-            $primeiroWorkspace = DB::table('workspace_funcionario')
-                ->where('matricula_funcionario', $user->matricula_funcionario)
-                ->first();
 
-            if ($primeiroWorkspace) {
-                $workspaceId = $primeiroWorkspace->workspace_id;
-            }
+        if (! $user instanceof Funcionario) {
+            return response()->json([
+                'message' => 'Acesso negado.',
+            ], 403);
         }
 
-        if (! $workspaceId) {
-            return response()->json(['message' => 'Workspace não informado ou usuário sem workspace.'], 403);
+        $workspaceId = filter_var(
+            $request->header('X-Workspace-Id'),
+            FILTER_VALIDATE_INT,
+            ['options' => ['min_range' => 1]]
+        );
+
+        if ($workspaceId === false) {
+            return response()->json([
+                'message' => 'Informe um workspace válido.',
+                'code' => 'WORKSPACE_REQUIRED',
+            ], 403);
         }
 
-        // Valida se o usuário pertence a este workspace
-        $roleInfo = DB::table('workspace_funcionario')
+        $membership = DB::table('workspace_funcionario')
             ->where('workspace_id', $workspaceId)
-            ->where('matricula_funcionario', $user->matricula_funcionario)
+            ->where('matricula_funcionario', $user->getKey())
             ->first();
 
-        if (! $roleInfo) {
-            return response()->json(['message' => 'Acesso negado a este Workspace.'], 403);
+        $role = $membership
+            ? AppProfile::tryFrom((string) $membership->role)
+            : null;
+
+        if ($role === null) {
+            return response()->json([
+                'message' => 'Acesso negado a este workspace.',
+                'code' => 'WORKSPACE_ACCESS_DENIED',
+            ], 403);
         }
 
-        // Injeta no container global e na request para os Controllers/Scopes usarem
-        app()->instance('workspace_id', (int) $workspaceId);
-        app()->instance('workspace_role', $roleInfo->role);
+        app()->instance('workspace_id', $workspaceId);
+        app()->instance('workspace_role', $role->value);
 
-        $request->attributes->set('workspace_id', (int) $workspaceId);
-        $request->attributes->set('workspace_role', $roleInfo->role);
+        $request->attributes->set('workspace_id', $workspaceId);
+        $request->attributes->set('workspace_role', $role->value);
 
-        return $next($request);
+        try {
+            return $next($request);
+        } finally {
+            app()->forgetInstance('workspace_id');
+            app()->forgetInstance('workspace_role');
+        }
     }
 }

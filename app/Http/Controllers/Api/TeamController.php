@@ -9,14 +9,15 @@ use App\Http\Requests\Team\UpdateTeamRequest;
 use App\Http\Resources\Frontend\TeamSummaryResource;
 use App\Http\Resources\Frontend\UserSummaryResource;
 use App\Models\Identity\Funcionario;
+use App\Models\Project\Projeto;
 use App\Models\Task\Tarefa;
 use App\Models\Team\Equipe;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
-use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
+use Illuminate\Validation\Rule;
 
 class TeamController extends Controller
 {
@@ -56,8 +57,35 @@ class TeamController extends Controller
 
     public function store(CreateTeamRequest $request): JsonResponse
     {
+        Gate::authorize('create', Equipe::class);
+
+        $data = $request->validated();
+
+        if (app('workspace_role') === 'gestor') {
+            abort_unless(
+                ! empty($data['ID_projeto']),
+                403,
+                'O gestor deve vincular a equipe a um projeto sob sua responsabilidade.'
+            );
+
+            $projeto = Projeto::query()
+                ->where('workspace_id', app('workspace_id'))
+                ->findOrFail($data['ID_projeto']);
+
+            abort_unless(
+                (int) $projeto->matricula_gestor === (int) $request->user()->matricula_funcionario,
+                403,
+                'Este projeto não está sob sua responsabilidade.'
+            );
+
+            abort_unless(
+                (int) $data['matricula_gestor'] === (int) $request->user()->matricula_funcionario,
+                403,
+                'O gestor deve assumir a gestão da equipe criada.'
+            );
+        }
+
         try {
-            $data = $request->validated();
 
             $equipe = DB::transaction(function () use ($data) {
                 $team = Equipe::query()->create([
@@ -84,17 +112,52 @@ class TeamController extends Controller
         } catch (\Exception $e) {
             \Log::error('Erro ao criar equipe no TeamController: '.$e->getMessage(), ['trace' => $e->getTraceAsString()]);
 
-            return response()->json(['error' => $e->getMessage()], 500);
+            return response()->json(['message' => 'Não foi possível criar a equipe.'], 500);
         }
     }
 
     public function update(UpdateTeamRequest $request, Equipe $team): TeamSummaryResource
     {
-        // Gate::authorize('update', $team);
+        Gate::authorize('update', $team);
 
         $data = $request->validated();
 
         DB::transaction(function () use ($team, $data) {
+            $team = Equipe::query()
+                ->where('workspace_id', app('workspace_id'))
+                ->lockForUpdate()
+                ->findOrFail($team->ID_equipe);
+
+            Gate::authorize('update', $team);
+
+            if (app('workspace_role') === 'gestor') {
+                abort_if(
+                    array_key_exists('matricula_gestor', $data)
+                        && (int) $data['matricula_gestor'] !== (int) $team->matricula_gestor,
+                    403,
+                    'Somente o administrador pode alterar o gestor responsável pela equipe.'
+                );
+
+                if (array_key_exists('ID_projeto', $data)) {
+                    $projetosAtuais = $team->projetos()
+                        ->get()
+                        ->map(fn ($projeto) => (int) $projeto->ID_projeto)
+                        ->sort()
+                        ->values()
+                        ->all();
+
+                    $projetosSolicitados = empty($data['ID_projeto'])
+                        ? []
+                        : [(int) $data['ID_projeto']];
+
+                    abort_if(
+                        $projetosAtuais !== $projetosSolicitados,
+                        403,
+                        'Somente o administrador pode alterar o vínculo da equipe com projetos.'
+                    );
+                }
+            }
+
             if (array_key_exists('nome', $data)) {
                 $team->nome = $data['nome'];
             }
@@ -102,7 +165,37 @@ class TeamController extends Controller
                 $team->matricula_gestor = $data['matricula_gestor'];
             }
             if (array_key_exists('ID_projeto', $data)) {
-                $team->ID_projeto = $data['ID_projeto'];
+                $projetoId = $data['ID_projeto'];
+
+                if ($projetoId) {
+                    $projeto = Projeto::query()
+                        ->where('workspace_id', app('workspace_id'))
+                        ->findOrFail($projetoId);
+
+                    Gate::authorize('update', $projeto);
+                }
+
+                $tarefasVinculadas = Tarefa::query()
+                    ->where('ID_equipe', $team->ID_equipe)
+                    ->whereNotNull('ID_projeto');
+
+                if ($projetoId) {
+                    $tarefasVinculadas->where(
+                        'ID_projeto',
+                        '!=',
+                        $projetoId
+                    );
+                }
+
+                abort_if(
+                    $tarefasVinculadas->exists(),
+                    409,
+                    'Não é possível desvincular a equipe de projetos com tarefas associadas.'
+                );
+
+                $team->projetos()->sync(
+                    $projetoId ? [$projetoId] : []
+                );
             }
             $team->save();
 
@@ -116,11 +209,14 @@ class TeamController extends Controller
 
     public function destroy(Equipe $team): JsonResponse
     {
-        // Gate::authorize('delete', $team);
+        Gate::authorize('delete', $team);
 
         DB::transaction(function () use ($team) {
-            // Se tiver tarefas, precisa apagar
-            Tarefa::where('ID_equipe', $team->ID_equipe)->delete();
+            abort_if(
+                Tarefa::query()->where('ID_equipe', $team->ID_equipe)->exists(),
+                409,
+                'A equipe possui tarefas vinculadas. Remova ou transfira as tarefas antes de excluir.'
+            );
             $team->membros()->detach();
             $team->projetos()->detach();
             $team->delete();
@@ -131,6 +227,8 @@ class TeamController extends Controller
 
     public function members(Request $request, Equipe $team): JsonResponse
     {
+        Gate::authorize('view', $team);
+
         $team->load(['gestor', 'membros.cargo']);
 
         $gestor = $team->gestor
@@ -162,7 +260,7 @@ class TeamController extends Controller
             'matricula_funcionario' => [
                 'required',
                 'integer',
-                'exists:funcionario,matricula_funcionario',
+                Rule::exists('workspace_funcionario', 'matricula_funcionario')->where('workspace_id', app('workspace_id')),
             ],
         ]);
 
@@ -182,13 +280,18 @@ class TeamController extends Controller
 
     public function colaboradores(): AnonymousResourceCollection
     {
-        $colaboradores = Cache::remember('colaboradores_list_v1', 60, function () {
-            return Funcionario::with('cargo')->get()->filter(function ($f) {
-                $cargo = mb_strtolower(trim($f->cargo?->nome_cargo ?? ''));
-
-                return ! in_array($cargo, ['admin', 'administrador']);
-            })->values();
-        });
+        $colaboradores = Funcionario::query()
+            ->join(
+                'workspace_funcionario as wf',
+                'wf.matricula_funcionario',
+                '=',
+                'funcionario.matricula_funcionario'
+            )
+            ->where('wf.workspace_id', app('workspace_id'))
+            ->whereIn('wf.role', ['colaborador', 'gestor'])
+            ->select('funcionario.*')
+            ->with('cargo')
+            ->get();
 
         return UserSummaryResource::collection($colaboradores);
     }

@@ -50,6 +50,7 @@ class TaskPointsService
                         'data' => now(),
                         'matricula_funcionario' => $colaborador->matricula_funcionario,
                         'ID_tarefa' => $task->ID_tarefa,
+                        'workspace_id' => $task->workspace_id,
                     ]
                 );
 
@@ -117,6 +118,7 @@ class TaskPointsService
                         'data' => now(),
                         'matricula_funcionario' => $colaborador->matricula_funcionario,
                         'ID_tarefa' => $tarefaAtualizada->ID_tarefa,
+                        'workspace_id' => $tarefaAtualizada->workspace_id,
                     ]
                 );
 

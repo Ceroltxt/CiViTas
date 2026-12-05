@@ -2,6 +2,7 @@
 
 namespace App\Http\Resources\Identity;
 
+use App\Models\Gamification\PontosUsuario;
 use App\Models\Identity\Funcionario;
 use App\Support\Frontend\AppRoleResolver;
 use Illuminate\Http\Request;
@@ -17,13 +18,23 @@ class FuncionarioResource extends JsonResource
      */
     public function toArray(Request $request): array
     {
+        $pontos = 0;
+
+        if (app()->bound('workspace_id') && $this->resource->workspaceRole() !== null) {
+            $pontos = (int) PontosUsuario::query()
+                ->where('workspace_id', app('workspace_id'))
+                ->where('matricula_funcionario', $this->matricula_funcionario)
+                ->sum('pontos');
+        }
+
         return [
             'matricula' => $this->matricula_funcionario,
             'nome' => $this->nome,
             'sobrenome' => $this->sobrenome,
             'email' => $this->email,
+            'email_verified' => $this->hasVerifiedEmail(),
             'cpf' => $this->CPF,
-            'pontos_totais' => $this->pontos_totais,
+            'pontos_totais' => $pontos,
             'app_role' => AppRoleResolver::appRoleKey($this->resource),
             'role_label' => AppRoleResolver::resolveFromFuncionario($this->resource),
             'departamento' => $this->whenLoaded('departamento', fn () => [

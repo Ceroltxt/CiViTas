@@ -5,6 +5,7 @@ namespace App\Models\Project;
 use App\Models\Identity\Funcionario;
 use App\Models\Task\Tarefa;
 use App\Models\Team\Equipe;
+use App\Models\Workspace\Workspace;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -12,8 +13,10 @@ use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 
 #[Fillable([
+    'workspace_id',
     'nome',
     'descricao',
+    'meta',
     'prioridade',
     'data_inicio',
     'data_previsao_fim',
@@ -34,6 +37,7 @@ class Projeto extends Model
     protected function casts(): array
     {
         return [
+            'workspace_id' => 'integer',
             'data_inicio' => 'datetime',
             'data_previsao_fim' => 'datetime',
             'data_conclusao' => 'datetime',
@@ -76,5 +80,10 @@ class Projeto extends Model
             'ID_projeto',
             'ID_projeto',
         );
+    }
+
+    public function workspace(): BelongsTo
+    {
+        return $this->belongsTo(Workspace::class, 'workspace_id');
     }
 }

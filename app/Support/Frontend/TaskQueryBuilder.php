@@ -5,7 +5,6 @@ namespace App\Support\Frontend;
 use App\Models\Identity\Funcionario;
 use App\Models\Task\Tarefa;
 use Illuminate\Database\Eloquent\Builder;
-use Illuminate\Support\Facades\DB;
 
 class TaskQueryBuilder
 {
@@ -15,49 +14,91 @@ class TaskQueryBuilder
     public static function forFuncionario(Funcionario $funcionario): Builder
     {
         $matricula = $funcionario->matricula_funcionario;
-        $workspaceId = app()->bound('workspace_id') ? app('workspace_id') : null;
-        $role = app()->bound('workspace_role') ? app('workspace_role') : 'colaborador';
+        $workspaceId = app()->bound('workspace_id')
+            ? app('workspace_id')
+            : null;
 
-        // Helper seguro para booleano no PostgreSQL
-        $isPgsql = DB::connection()->getDriverName() === 'pgsql';
-        $trueVal = $isPgsql ? DB::raw('true') : true;
+        $role = $funcionario->workspaceRole();
 
-        $query = Tarefa::query()
-            ->with([
-                'status',
-                'projeto.tarefas.status',
-                'equipe',
-                'colaboradores.cargo',
-                'subtarefas.colaborador',
-                'historico.funcionario',
-            ]);
+        $query = Tarefa::query();
 
-        // Se estiver num contexto de workspace, filtra as tarefas para este workspace (ou tarefas pessoais)
-        if ($workspaceId) {
-            $query->where(function (Builder $q) use ($workspaceId, $trueVal) {
-                $q->whereHas('equipe', fn ($eq) => $eq->where('workspace_id', $workspaceId))
-                    ->orWhere('pessoal', $trueVal);
-            });
+        if (! $workspaceId || $role === null) {
+            return $query->whereRaw('1 = 0');
         }
 
-        // Se for admin do workspace, ele vê tudo deste workspace.
-        // Se não for admin (gestor/colaborador), vê apenas o que está envolvido:
-        if ($role !== 'admin') {
-            $query->where(function (Builder $q) use ($matricula, $trueVal): void {
-                $q->whereHas(
+        $query->with([
+            'status',
+            'projeto.tarefas.status',
+            'equipe',
+            'colaboradores.cargo',
+            'subtarefas.colaborador',
+            'historico.funcionario',
+        ]);
+
+        $query->where('tarefa.workspace_id', $workspaceId);
+
+        // Tarefas pessoais são exclusivas do criador.
+        $query->where(function (Builder $q) use ($matricula) {
+            $q->where('pessoal', false)
+                ->orWhere(function (Builder $personal) use ($matricula) {
+                    $personal->where('pessoal', true)
+                        ->where('matricula_gestor', $matricula);
+                });
+        });
+
+        if ($role->value === 'admin') {
+            return $query;
+        }
+
+        $query->where(function (Builder $q) use ($matricula, $workspaceId) {
+            $q->where('matricula_gestor', $matricula)
+                ->orWhereHas(
                     'colaboradores',
-                    fn (Builder $sq) => $sq->where('tarefa_funcionario.matricula_colaborador', $matricula),
+                    fn (Builder $sq) => $sq->where(
+                        'funcionario.matricula_funcionario',
+                        $matricula
+                    )
                 )
-                    ->orWhere('matricula_gestor', $matricula)
-                    ->orWhere(function (Builder $sq) use ($matricula, $trueVal): void {
-                        $sq->where('pessoal', $trueVal)->where('matricula_gestor', $matricula);
-                    })
-                    ->orWhereHas(
-                        'projeto.equipes.membros',
-                        fn (Builder $sq) => $sq->where('equipe_funcionario.matricula_funcionario', $matricula),
-                    );
-            });
-        }
+                ->orWhereHas(
+                    'projeto',
+                    function (Builder $project) use ($matricula, $workspaceId) {
+                        $project->where('workspace_id', $workspaceId)
+                            ->where(function (Builder $scope) use ($matricula, $workspaceId) {
+                                $scope->where('ID_matricula_admin', $matricula)
+                                    ->orWhere('matricula_gestor', $matricula)
+                                    ->orWhereHas(
+                                        'equipes',
+                                        function (Builder $team) use ($matricula, $workspaceId) {
+                                            $team->where('equipe.workspace_id', $workspaceId)
+                                                ->whereHas(
+                                                    'membros',
+                                                    fn (Builder $member) => $member->where(
+                                                        'funcionario.matricula_funcionario',
+                                                        $matricula
+                                                    )
+                                                );
+                                        }
+                                    );
+                            });
+                    }
+                )
+                ->orWhereHas(
+                    'equipe',
+                    function (Builder $team) use ($matricula, $workspaceId) {
+                        $team->where('workspace_id', $workspaceId)
+                            ->where(function (Builder $scope) use ($matricula) {
+                                $scope->where('matricula_gestor', $matricula)
+                                    ->orWhereHas(
+                                        'membros',
+                                        fn (Builder $member) => $member->where(
+                                            'funcionario.matricula_funcionario',
+                                            $matricula
+                                        )
+                                    );
+                            });
+                    }
+                );
+        });
 
         return $query;
     }

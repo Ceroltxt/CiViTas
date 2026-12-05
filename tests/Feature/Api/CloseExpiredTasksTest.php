@@ -5,6 +5,7 @@ use App\Models\Identity\Funcionario;
 use App\Models\Task\HistoricoTarefa;
 use App\Models\Task\StatusTarefa;
 use App\Models\Task\Tarefa;
+use App\Models\Workspace\Workspace;
 use Database\Seeders\DatabaseSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Artisan;
@@ -13,6 +14,12 @@ uses(RefreshDatabase::class);
 
 beforeEach(function () {
     $this->seed(DatabaseSeeder::class);
+
+    $workspace = Workspace::query()
+        ->where('nome', 'Workspace Padrão')
+        ->firstOrFail();
+
+    $this->withHeader('X-Workspace-Id', (string) $workspace->id);
 });
 
 function executarFechamentoAutomatico(): int

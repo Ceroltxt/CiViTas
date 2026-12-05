@@ -12,16 +12,28 @@ class FuncionarioPolicy
 
     public function viewAny(Funcionario $funcionario): bool
     {
+        if (! ($this->isWorkspaceMember($funcionario))) {
+            return false;
+        }
+
         return $funcionario->hasPermission(Permissions::ACCESS_VIEW);
     }
 
     public function view(Funcionario $funcionario, Funcionario $model): bool
     {
+        if (! ($this->isWorkspaceMember($funcionario) && $this->isWorkspaceMember($model))) {
+            return false;
+        }
+
         return $funcionario->hasPermission(Permissions::ACCESS_VIEW);
     }
 
     public function update(Funcionario $funcionario, Funcionario $model): bool
     {
+        if (! ($this->isWorkspaceMember($funcionario) && $this->isWorkspaceMember($model))) {
+            return false;
+        }
+
         return $funcionario->hasPermission(Permissions::ACCESS_MANAGE);
     }
 }

@@ -13,17 +13,29 @@ class TarefaPolicy
 
     public function viewAny(Funcionario $funcionario): bool
     {
+        if (! ($this->isWorkspaceMember($funcionario))) {
+            return false;
+        }
+
         return $funcionario->hasPermission(Permissions::TASKS_VIEW);
     }
 
     public function view(Funcionario $funcionario, Tarefa $tarefa): bool
     {
+        if (! ($this->belongsToActiveWorkspace($funcionario, $tarefa))) {
+            return false;
+        }
+
         return $funcionario->hasPermission(Permissions::TASKS_VIEW)
             && $this->canViewTaskInScope($funcionario, $tarefa);
     }
 
     public function create(Funcionario $funcionario): bool
     {
+        if (! ($this->isWorkspaceMember($funcionario))) {
+            return false;
+        }
+
         return $funcionario->hasPermission(Permissions::TASKS_CREATE);
     }
 
@@ -32,23 +44,60 @@ class TarefaPolicy
      */
     public function createPersonal(Funcionario $funcionario): bool
     {
+        if (! ($this->isWorkspaceMember($funcionario))) {
+            return false;
+        }
+
         return $funcionario->hasPermission(Permissions::TASKS_CREATE_PERSONAL);
     }
 
     public function update(Funcionario $funcionario, Tarefa $tarefa): bool
     {
+        if (! ($this->belongsToActiveWorkspace($funcionario, $tarefa))) {
+            return false;
+        }
+
         return $funcionario->hasPermission(Permissions::TASKS_UPDATE)
             && $this->canEditOrDeleteTask($funcionario, $tarefa);
     }
 
     public function updateStatus(Funcionario $funcionario, Tarefa $tarefa): bool
     {
+        if (! ($this->belongsToActiveWorkspace($funcionario, $tarefa))) {
+            return false;
+        }
+
         return $funcionario->hasPermission(Permissions::TASKS_UPDATE)
             && $this->canMutateTaskInScope($funcionario, $tarefa);
     }
 
+    public function moveOnProjectBoard(Funcionario $funcionario, Tarefa $tarefa): bool
+    {
+        if (! $this->belongsToActiveWorkspace($funcionario, $tarefa)
+            || $tarefa->pessoal
+            || ! $funcionario->hasPermission(Permissions::TASKS_UPDATE)) {
+            return false;
+        }
+
+        $tarefa->loadMissing('projeto');
+
+        $projeto = $tarefa->projeto;
+
+        if (! $projeto || ! $this->belongsToActiveWorkspace($funcionario, $projeto)) {
+            return false;
+        }
+
+        return $this->isAdmin($funcionario)
+            || ($this->isGestor($funcionario)
+                && (int) $projeto->matricula_gestor === (int) $funcionario->matricula_funcionario);
+    }
+
     public function delete(Funcionario $funcionario, Tarefa $tarefa): bool
     {
+        if (! ($this->belongsToActiveWorkspace($funcionario, $tarefa))) {
+            return false;
+        }
+
         return $funcionario->hasPermission(Permissions::TASKS_DELETE)
             && $this->canEditOrDeleteTask($funcionario, $tarefa);
     }
@@ -58,7 +107,11 @@ class TarefaPolicy
      */
     public function assign(Funcionario $funcionario, Tarefa $tarefa): bool
     {
-        if (! $funcionario->hasPermission(Permissions::TASKS_ASSIGN)) {
+        if (! ($this->belongsToActiveWorkspace($funcionario, $tarefa))) {
+            return false;
+        }
+
+        if ($tarefa->pessoal || ! $funcionario->hasPermission(Permissions::TASKS_ASSIGN)) {
             return false;
         }
 
@@ -79,6 +132,10 @@ class TarefaPolicy
 
     public function attach(Funcionario $funcionario, Tarefa $tarefa): bool
     {
+        if (! ($this->belongsToActiveWorkspace($funcionario, $tarefa))) {
+            return false;
+        }
+
         return $funcionario->hasPermission(Permissions::TASKS_ATTACH)
             && $this->canMutateTaskInScope($funcionario, $tarefa);
     }
