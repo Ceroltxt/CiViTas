@@ -10,6 +10,7 @@ use App\Http\Controllers\Api\NavigationController;
 use App\Http\Controllers\Api\NotificationController;
 use App\Http\Controllers\Api\ProjectController;
 use App\Http\Controllers\Api\ProjectCsvExportController;
+use App\Http\Controllers\Api\ProjectCsvImportController;
 use App\Http\Controllers\Api\StatusController;
 use App\Http\Controllers\Api\TaskController;
 use App\Http\Controllers\Api\TaskCsvExportController;
@@ -101,6 +102,13 @@ Route::middleware(['auth:sanctum', 'email.verified'])->group(function () {
     Route::post('/projects', [ProjectController::class, 'store'])->name('projects.store');
     Route::put('/projects/{project}', [ProjectController::class, 'update'])->name('projects.update');
     Route::delete('/projects/{project}', [ProjectController::class, 'destroy'])->name('projects.destroy');
+
+    // Importar projetos em CSV
+    Route::post('/projects/import/preview', [ProjectCsvImportController::class, 'preview'])
+        ->name('projects.import.preview');
+
+    Route::post('/projects/import/confirm', [ProjectCsvImportController::class, 'confirm'])
+        ->name('projects.import.confirm');
 
     Route::get('/teams', [TeamController::class, 'index'])->name('teams');
     Route::post('/teams', [TeamController::class, 'store'])->name('teams.store');
