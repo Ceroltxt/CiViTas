@@ -11,6 +11,7 @@ use App\Http\Controllers\Api\Identity\ProfilePasswordController;
 use App\Http\Controllers\Api\MeController;
 use App\Http\Controllers\Api\NavigationController;
 use App\Http\Controllers\Api\NotificationController;
+use App\Http\Controllers\Api\ProjectBackupCsvController;
 use App\Http\Controllers\Api\ProjectController;
 use App\Http\Controllers\Api\ProjectCsvExportController;
 use App\Http\Controllers\Api\ProjectCsvImportController;
@@ -68,23 +69,44 @@ Route::middleware('auth:sanctum')->group(function () {
 });
 
 Route::middleware(['auth:sanctum', 'email.verified'])->group(function () {
-    Route::get('/workspaces', [WorkspaceController::class, 'index'])->name('workspaces.index');
-    Route::post('/workspaces', [WorkspaceController::class, 'store'])->name('workspaces.store');
-    Route::patch('/workspaces/{workspace}', [WorkspaceController::class, 'update'])->name('workspaces.update');
-    Route::delete('/workspaces/{workspace}', [WorkspaceController::class, 'destroy'])->name('workspaces.destroy');
-    Route::get('/workspace/members', [WorkspaceInviteController::class, 'members'])->name('workspace.members');
-    Route::delete('/workspace/members/{matricula}', [WorkspaceInviteController::class, 'removeMember'])->whereNumber('matricula')->name('workspace.members.destroy');
-    Route::get('/invites', [WorkspaceInviteController::class, 'index'])->name('invites.index');
-    Route::post('/invites', [WorkspaceInviteController::class, 'store'])->name('invites.store');
-    Route::get('/invites/received', [WorkspaceInviteController::class, 'received'])->name('invites.received');
-    Route::post('/invites/{id}/accept', [WorkspaceInviteController::class, 'accept'])->whereNumber('id')->name('invites.accept');
-    Route::post('/invites/{id}/decline', [WorkspaceInviteController::class, 'decline'])->whereNumber('id')->name('invites.decline');
-    Route::delete('/invites/{id}', [WorkspaceInviteController::class, 'destroy'])->whereNumber('id')->name('invites.destroy');
+    Route::get('/projects/backup/export', ProjectBackupCsvController::class)
+        ->name('projects.backup.export');
+    Route::get('/workspaces', [WorkspaceController::class, 'index'])
+        ->name('workspaces.index');
+    Route::post('/workspaces', [WorkspaceController::class, 'store'])
+        ->name('workspaces.store');
+    Route::patch('/workspaces/{workspace}', [WorkspaceController::class, 'update'])
+        ->name('workspaces.update');
+    Route::delete('/workspaces/{workspace}', [WorkspaceController::class, 'destroy'])
+        ->name('workspaces.destroy');
+    Route::get('/workspace/members', [WorkspaceInviteController::class, 'members'])
+        ->name('workspace.members');
+    Route::delete('/workspace/members/{matricula}', [WorkspaceInviteController::class, 'removeMember'])
+        ->whereNumber('matricula')
+        ->name('workspace.members.destroy');
+    Route::get('/invites', [WorkspaceInviteController::class, 'index'])
+        ->name('invites.index');
+    Route::post('/invites', [WorkspaceInviteController::class, 'store'])
+        ->name('invites.store');
+    Route::get('/invites/received', [WorkspaceInviteController::class, 'received'])
+        ->name('invites.received');
+    Route::post('/invites/{id}/accept', [WorkspaceInviteController::class, 'accept'])
+        ->whereNumber('id')
+        ->name('invites.accept');
+    Route::post('/invites/{id}/decline', [WorkspaceInviteController::class, 'decline'])
+        ->whereNumber('id')
+        ->name('invites.decline');
+    Route::delete('/invites/{id}', [WorkspaceInviteController::class, 'destroy'])
+        ->whereNumber('id')
+        ->name('invites.destroy');
 
-    Route::get('/me', [MeController::class, 'show'])->name('me.summary');
-    Route::get('/me/current-project', [MeController::class, 'currentProject'])->name('me.current-project');
+    Route::get('/me', [MeController::class, 'show'])
+        ->name('me.summary');
+    Route::get('/me/current-project', [MeController::class, 'currentProject'])
+        ->name('me.current-project');
 
-    Route::get('/navigation', [NavigationController::class, 'index'])->name('navigation');
+    Route::get('/navigation', [NavigationController::class, 'index'])
+        ->name('navigation');
 
     Route::get('/notifications', [NotificationController::class, 'index'])
         ->name('notifications');
