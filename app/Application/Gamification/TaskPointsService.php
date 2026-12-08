@@ -2,6 +2,7 @@
 
 namespace App\Application\Gamification;
 
+use App\Application\Notification\NotificationService;
 use App\Models\Gamification\PontosUsuario;
 use App\Models\Task\Tarefa;
 use Illuminate\Support\Facades\DB;
@@ -61,6 +62,12 @@ class TaskPointsService
                             $colaborador->matricula_funcionario
                         )
                         ->increment('pontos_totais', $pontos);
+
+                    $this->notifyPoints(
+                        $task,
+                        $registro,
+                        $chave,
+                    );
                 }
             });
         }
@@ -129,11 +136,64 @@ class TaskPointsService
                             $colaborador->matricula_funcionario
                         )
                         ->decrement('pontos_totais', 2);
+
+                    $this->notifyPoints(
+                        $tarefaAtualizada,
+                        $registro,
+                        $chave,
+                    );
                 }
             }
 
             $tarefaAtualizada->penalidade_reabertura_aplicada = true;
             $tarefaAtualizada->save();
         });
+    }
+
+    private function notifyPoints(
+        Tarefa $task,
+        PontosUsuario $registro,
+        string $eventKey,
+    ): void {
+        $points = (int) $registro->pontos;
+
+        if ($points === 0 || $task->pessoal) {
+            return;
+        }
+
+        if ($points > 0) {
+            $unit = $points === 1 ? 'ponto' : 'pontos';
+
+            $title = "Você ganhou {$points} {$unit}!";
+
+            $reason = $points === 2
+                ? 'antes do prazo'
+                : 'no prazo';
+
+            $description = "A tarefa {$task->nome} foi concluída {$reason}.";
+
+            $type = 'points_earned';
+        } else {
+            $amount = abs($points);
+
+            $title = 'Pontuação descontada';
+
+            $description = "Foram descontados {$amount} pontos devido à reabertura da tarefa {$task->nome}.";
+
+            $type = 'points_deducted';
+        }
+
+        app(NotificationService::class)->send(
+            (int) $registro->workspace_id,
+            (int) $registro->matricula_funcionario,
+            $type,
+            $title,
+            $description,
+            "points:{$eventKey}",
+            [
+                'task_id' => $task->getKey(),
+                'points' => $points,
+            ],
+        );
     }
 }

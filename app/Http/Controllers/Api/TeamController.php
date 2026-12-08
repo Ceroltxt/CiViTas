@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Api;
 
 use App\Application\Dashboard\DashboardService;
+use App\Application\Notification\NotificationService;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Team\CreateTeamRequest;
 use App\Http\Requests\Team\UpdateTeamRequest;
@@ -17,6 +18,7 @@ use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
+use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
 
 class TeamController extends Controller
@@ -100,7 +102,12 @@ class TeamController extends Controller
                 }
 
                 if (! empty($data['membros'])) {
-                    $team->membros()->sync($data['membros']);
+                    $changes = $team->membros()->sync($data['membros']);
+
+                    $this->notifyAddedMembers(
+                        $team,
+                        $changes['attached'],
+                    );
                 }
 
                 return $team;
@@ -200,7 +207,14 @@ class TeamController extends Controller
             $team->save();
 
             if (array_key_exists('membros', $data)) {
-                $team->membros()->sync((array) $data['membros']);
+                $changes = $team->membros()->sync(
+                    (array) $data['membros']
+                );
+
+                $this->notifyAddedMembers(
+                    $team,
+                    $changes['attached'],
+                );
             }
         });
 
@@ -264,7 +278,25 @@ class TeamController extends Controller
             ],
         ]);
 
-        $team->membros()->syncWithoutDetaching([$request->matricula_funcionario]);
+        $team = DB::transaction(function () use ($request, $team) {
+            $team = Equipe::query()
+                ->where('workspace_id', app('workspace_id'))
+                ->lockForUpdate()
+                ->findOrFail($team->getKey());
+
+            Gate::authorize('update', $team);
+
+            $changes = $team->membros()->syncWithoutDetaching([
+                $request->matricula_funcionario,
+            ]);
+
+            $this->notifyAddedMembers(
+                $team,
+                $changes['attached'],
+            );
+
+            return $team;
+        });
 
         return $this->members($request, $team);
     }
@@ -273,9 +305,43 @@ class TeamController extends Controller
     {
         Gate::authorize('update', $team);
 
-        $team->membros()->detach($funcionario->matricula_funcionario);
+        DB::transaction(function () use ($team, $funcionario) {
+            $team = Equipe::query()
+                ->where('workspace_id', app('workspace_id'))
+                ->lockForUpdate()
+                ->findOrFail($team->getKey());
+
+            Gate::authorize('update', $team);
+
+            $team->membros()->detach(
+                $funcionario->matricula_funcionario
+            );
+        });
 
         return response()->json(['message' => 'Membro removido.']);
+    }
+
+    private function notifyAddedMembers(
+        Equipe $team,
+        array $recipientIds,
+    ): void {
+        if ($recipientIds === []) {
+            return;
+        }
+
+        $eventId = (string) Str::uuid();
+
+        app(NotificationService::class)->sendToMany(
+            (int) $team->workspace_id,
+            $recipientIds,
+            'team_member_added',
+            'Você faz parte de uma nova equipe',
+            "Você foi adicionado à equipe {$team->nome}.",
+            "team:{$team->getKey()}:members:{$eventId}",
+            [
+                'team_id' => $team->getKey(),
+            ],
+        );
     }
 
     public function colaboradores(): AnonymousResourceCollection

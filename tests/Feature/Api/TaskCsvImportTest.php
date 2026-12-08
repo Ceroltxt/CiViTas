@@ -1,6 +1,7 @@
 <?php
 
 use App\Models\Identity\Funcionario;
+use App\Models\Notification\Notificacao;
 use App\Models\Project\Projeto;
 use App\Models\Task\Tarefa;
 use App\Models\Team\Equipe;
@@ -85,6 +86,8 @@ test('gestor can preview a valid task CSV without creating tasks', function () {
         ->assertJsonPath('invalid_rows', 0)
         ->assertJsonPath('rows.0.valid', true);
 
+    $this->assertDatabaseCount('notificacoes', 0);
+
     expect(
         Tarefa::query()
             ->where('nome', 'Tarefa de prévia CSV')
@@ -127,6 +130,23 @@ test('gestor can confirm task CSV import with relationships', function () {
     $taskId = $response->json('task_ids.0');
 
     expect($taskId)->not->toBeNull();
+
+    $this->assertDatabaseCount('notificacoes', 1);
+
+    $this->assertDatabaseHas('notificacoes', [
+        'workspace_id' => $this->workspace->id,
+        'matricula_funcionario' => $this->colaborador->getKey(),
+        'tipo' => 'task_assigned',
+        'read_at' => null,
+    ]);
+
+    $notification = Notificacao::query()->firstOrFail();
+
+    expect((int) $notification->dados['task_id'])
+        ->toBe((int) $taskId);
+
+    expect($notification->descricao)
+        ->toContain('Tarefa importada CSV');
 
     $this->assertDatabaseHas('tarefa', [
         'ID_tarefa' => $taskId,
@@ -198,6 +218,8 @@ test('invalid CSV confirmation does not import any task', function () {
         ->assertJsonPath('valid_rows', 1)
         ->assertJsonPath('invalid_rows', 1);
 
+    $this->assertDatabaseCount('notificacoes', 0);
+
     expect(
         Tarefa::query()
             ->whereIn('nome', [
@@ -251,6 +273,8 @@ test('import preview rejects a team from another workspace', function () {
             'rows.0.errors.0',
             'A equipe não existe ou não pertence ao workspace ativo.'
         );
+
+    $this->assertDatabaseCount('notificacoes', 0);
 
     expect(
         Tarefa::query()

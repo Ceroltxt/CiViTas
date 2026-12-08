@@ -61,6 +61,7 @@ Route::middleware(['auth:sanctum', 'email.verified'])->group(function () {
     Route::patch('/workspaces/{workspace}', [WorkspaceController::class, 'update'])->name('workspaces.update');
     Route::delete('/workspaces/{workspace}', [WorkspaceController::class, 'destroy'])->name('workspaces.destroy');
     Route::get('/workspace/members', [WorkspaceInviteController::class, 'members'])->name('workspace.members');
+    Route::delete('/workspace/members/{matricula}', [WorkspaceInviteController::class, 'removeMember'])->whereNumber('matricula')->name('workspace.members.destroy');
     Route::get('/invites', [WorkspaceInviteController::class, 'index'])->name('invites.index');
     Route::post('/invites', [WorkspaceInviteController::class, 'store'])->name('invites.store');
     Route::get('/invites/received', [WorkspaceInviteController::class, 'received'])->name('invites.received');
@@ -73,7 +74,18 @@ Route::middleware(['auth:sanctum', 'email.verified'])->group(function () {
 
     Route::get('/navigation', [NavigationController::class, 'index'])->name('navigation');
 
-    Route::get('/notifications', [NotificationController::class, 'index'])->name('notifications');
+    Route::get('/notifications', [NotificationController::class, 'index'])
+        ->name('notifications');
+
+    Route::get('/notifications/unread-count', [NotificationController::class, 'unreadCount'])
+        ->name('notifications.unread-count');
+
+    Route::patch('/notifications/read-all', [NotificationController::class, 'markAllAsRead'])
+        ->name('notifications.read-all');
+
+    Route::patch('/notifications/{id}/read', [NotificationController::class, 'markAsRead'])
+        ->whereNumber('id')
+        ->name('notifications.read');
 
     Route::prefix('dashboard')->name('dashboard.')->group(function () {
         Route::get('/metrics', [DashboardController::class, 'metrics'])->name('metrics');

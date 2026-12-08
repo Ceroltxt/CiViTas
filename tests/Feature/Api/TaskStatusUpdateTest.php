@@ -236,6 +236,8 @@ test('rollback mantem tarefa fechada se a penalidade falhar', function () {
             ->where('ID_tarefa', $tarefa->ID_tarefa)
             ->count()
     )->toBe($historicosAntes);
+
+    $this->assertDatabaseCount('notificacoes', 0);
 });
 
 test('admin can approve task in review without duplicating points', function () {

@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Api;
 
 use App\Application\Dashboard\DashboardService;
 use App\Application\Gamification\TaskPointsService;
+use App\Application\Notification\TaskNotificationService;
 use App\Domain\Authorization\AppProfile;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Task\CreateTaskRequest;
@@ -142,61 +143,78 @@ class TaskController extends Controller
             }
         }
 
-        $statusAFazer = StatusTarefa::query()
-            ->where('nome_status', 'a-fazer')
-            ->firstOrFail();
+        return DB::transaction(function () use (
+            $workspaceId,
+            $dados,
+            $funcionario,
+            $isPessoal,
+            $projetoId,
+            $equipeId,
+            $colaboradores,
+        ): JsonResponse {
+            $statusAFazer = StatusTarefa::query()
+                ->where('nome_status', 'a-fazer')
+                ->firstOrFail();
 
-        $tarefa = Tarefa::query()->create([
-            'workspace_id' => $workspaceId,
-            'nome' => $dados['nome'],
-            'descricao' => $dados['descricao'] ?? null,
-            'prioridade' => $dados['prioridade'],
-            'data_prazo' => $dados['data_prazo'],
-            'data_inicio' => now(),
-            'pontos_base' => match ($dados['prioridade']) {
-                'alta' => 200,
-                'media' => 100,
-                default => 50,
-            },
-            'pessoal' => DB::connection()->getDriverName() === 'pgsql'
-                ? ($isPessoal ? DB::raw('true') : DB::raw('false'))
-                : $isPessoal,
-            'matricula_gestor' => $funcionario->matricula_funcionario,
-            'ID_projeto' => $projetoId,
-            'ID_equipe' => $equipeId,
-            'ID_status_tarefa' => $statusAFazer->ID_status_tarefa,
-            'data_fechamento_automatico' => $dados['data_fechamento_automatico'] ?? null,
-        ]);
+            $tarefa = Tarefa::query()->create([
+                'workspace_id' => $workspaceId,
+                'nome' => $dados['nome'],
+                'descricao' => $dados['descricao'] ?? null,
+                'prioridade' => $dados['prioridade'],
+                'data_prazo' => $dados['data_prazo'],
+                'data_inicio' => now(),
+                'pontos_base' => match ($dados['prioridade']) {
+                    'alta' => 200,
+                    'media' => 100,
+                    default => 50,
+                },
+                'pessoal' => DB::connection()->getDriverName() === 'pgsql'
+                    ? ($isPessoal ? DB::raw('true') : DB::raw('false'))
+                    : $isPessoal,
+                'matricula_gestor' => $funcionario->matricula_funcionario,
+                'ID_projeto' => $projetoId,
+                'ID_equipe' => $equipeId,
+                'ID_status_tarefa' => $statusAFazer->ID_status_tarefa,
+                'data_fechamento_automatico' => $dados['data_fechamento_automatico'] ?? null,
+            ]);
 
-        $tarefa->colaboradores()->sync($colaboradores);
+            $changes = $tarefa->colaboradores()->sync($colaboradores);
 
-        foreach (($dados['subtarefas'] ?? []) as $sub) {
-            if (is_string($sub) && trim($sub) !== '') {
-                Subtarefa::query()->create([
-                    'nome' => trim($sub),
-                    'ID_tarefa' => $tarefa->ID_tarefa,
-                    'concluida' => false,
-                    'matricula_colaborador' => $colaboradores[0],
-                ]);
+            if (! $isPessoal) {
+                app(TaskNotificationService::class)->assigned(
+                    $tarefa->fresh(),
+                    $changes['attached'],
+                );
             }
-        }
 
-        HistoricoTarefa::query()->create([
-            'acao' => $isPessoal
-                ? 'Tarefa pessoal criada'
-                : 'Tarefa criada e atribuída',
-            'detalhes' => $isPessoal
-                ? "Tarefa pessoal criada por {$funcionario->nome}"
-                : "Tarefa criada pelo gestor {$funcionario->nome}",
-            'ID_tarefa' => $tarefa->ID_tarefa,
-            'matricula_funcionario' => $funcionario->matricula_funcionario,
-        ]);
+            foreach (($dados['subtarefas'] ?? []) as $sub) {
+                if (is_string($sub) && trim($sub) !== '') {
+                    Subtarefa::query()->create([
+                        'nome' => trim($sub),
+                        'ID_tarefa' => $tarefa->ID_tarefa,
+                        'concluida' => false,
+                        'matricula_colaborador' => $colaboradores[0],
+                    ]);
+                }
+            }
 
-        return (new TaskResource(
-            $tarefa->fresh(['status', 'colaboradores', 'subtarefas', 'historico.funcionario'])
-        ))
-            ->response()
-            ->setStatusCode(201);
+            HistoricoTarefa::query()->create([
+                'acao' => $isPessoal
+                    ? 'Tarefa pessoal criada'
+                    : 'Tarefa criada e atribuída',
+                'detalhes' => $isPessoal
+                    ? "Tarefa pessoal criada por {$funcionario->nome}"
+                    : "Tarefa criada pelo gestor {$funcionario->nome}",
+                'ID_tarefa' => $tarefa->ID_tarefa,
+                'matricula_funcionario' => $funcionario->matricula_funcionario,
+            ]);
+
+            return (new TaskResource(
+                $tarefa->fresh(['status', 'colaboradores', 'subtarefas', 'historico.funcionario'])
+            ))
+                ->response()
+                ->setStatusCode(201);
+        });
     }
 
     public function updateStatus(
@@ -275,6 +293,7 @@ class TaskController extends Controller
                 $task->foi_reaberta = true;
                 $task->quantidade_reaberturas =
                     (int) $task->quantidade_reaberturas + 1;
+                $task->data_fechamento_automatico = null;
             }
 
             // Tarefas de trabalho seguem o fluxo de revisão.
@@ -337,6 +356,12 @@ class TaskController extends Controller
             if ($statusSlug === 'concluido') {
                 $taskPoints->awardForCompletion($task);
             }
+
+            app(TaskNotificationService::class)->statusChanged(
+                $task,
+                $statusAtual,
+                $statusSlug,
+            );
 
             // O histórico também precisa ser persistido na mesma transação.
             HistoricoTarefa::query()->create([
@@ -543,7 +568,12 @@ class TaskController extends Controller
             if (array_key_exists('matricula_colaborador', $data)) {
                 $colaboradores = array_filter((array) $data['matricula_colaborador']);
                 if (! empty($colaboradores)) {
-                    $task->colaboradores()->sync($colaboradores);
+                    $changes = $task->colaboradores()->sync($colaboradores);
+
+                    app(TaskNotificationService::class)->assigned(
+                        $task,
+                        $changes['attached'],
+                    );
                 }
             }
 

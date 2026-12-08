@@ -2,6 +2,7 @@
 
 namespace App\Support\Import;
 
+use App\Application\Notification\TaskNotificationService;
 use App\Models\Identity\Funcionario;
 use App\Models\Project\Projeto;
 use App\Models\Task\HistoricoTarefa;
@@ -115,6 +116,11 @@ class TaskCsvImporter
                         'updated_at' => now(),
                     ]);
                 }
+
+                app(TaskNotificationService::class)->assigned(
+                    $tarefa->fresh(),
+                    $colaboradores,
+                );
 
                 foreach ($row['subtarefas'] as $nomeSubtarefa) {
                     Subtarefa::query()->create([

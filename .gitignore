@@ -18,3 +18,5 @@ Homestead.yaml
 /.vscode
 /.zed
 .bash_history
+
+/.composer/cache/

@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Api;
 
+use App\Application\Notification\NotificationService;
 use App\Http\Controllers\Controller;
 use App\Models\Identity\Funcionario;
 use App\Models\Workspace\Workspace;
@@ -68,6 +69,102 @@ class WorkspaceInviteController extends Controller
             ->get();
 
         return response()->json($members);
+    }
+
+    public function removeMember(Request $request, int $matricula): JsonResponse
+    {
+        abort_unless(app('workspace_role') === 'admin', 403);
+
+        abort_if(
+            $matricula === (int) $request->user()->getKey(),
+            422,
+            'Voce nao pode remover seu proprio acesso.'
+        );
+
+        DB::transaction(function () use ($request, $matricula): void {
+            $workspace = $this->adminWorkspace($request);
+            $workspaceId = $workspace->getKey();
+
+            $membership = DB::table('workspace_funcionario')
+                ->where('workspace_id', $workspaceId)
+                ->where('matricula_funcionario', $matricula)
+                ->lockForUpdate()
+                ->first();
+
+            abort_unless($membership, 404, 'Membro nao encontrado.');
+
+            $managedProjects = DB::table('projeto')
+                ->where('workspace_id', $workspaceId)
+                ->where('matricula_gestor', $matricula)
+                ->exists();
+
+            abort_if(
+                $managedProjects,
+                409,
+                'Transfira os projetos sob responsabilidade deste membro antes de remover seu acesso.'
+            );
+
+            $managedTeams = DB::table('equipe')
+                ->where('workspace_id', $workspaceId)
+                ->where('matricula_gestor', $matricula)
+                ->exists();
+
+            abort_if(
+                $managedTeams,
+                409,
+                'Transfira as equipes sob responsabilidade deste membro antes de remover seu acesso.'
+            );
+
+            $managedTasks = DB::table('tarefa')
+                ->where('workspace_id', $workspaceId)
+                ->where('matricula_gestor', $matricula)
+                ->whereNull('data_conclusao')
+                ->exists();
+
+            abort_if(
+                $managedTasks,
+                409,
+                'Transfira as tarefas sob responsabilidade deste membro antes de remover seu acesso.'
+            );
+
+            $assignedTasks = DB::table('tarefa_funcionario as tf')
+                ->join('tarefa as t', 't.ID_tarefa', '=', 'tf.ID_tarefa')
+                ->where('t.workspace_id', $workspaceId)
+                ->where('tf.matricula_colaborador', $matricula)
+                ->whereNull('t.data_conclusao')
+                ->exists();
+
+            abort_if(
+                $assignedTasks,
+                409,
+                'Reatribua as tarefas pendentes deste membro antes de remover seu acesso.'
+            );
+
+            DB::table('equipe_funcionario')
+                ->where('matricula_funcionario', $matricula)
+                ->whereIn('ID_equipe', function ($query) use ($workspaceId) {
+                    $query->select('ID_equipe')
+                        ->from('equipe')
+                        ->where('workspace_id', $workspaceId);
+                })
+                ->delete();
+
+            $member = Funcionario::query()->findOrFail($matricula);
+
+            $this->pending()
+                ->where('workspace_id', $workspaceId)
+                ->where('email', mb_strtolower(trim($member->email)))
+                ->update(['revoked_at' => now()]);
+
+            DB::table('workspace_funcionario')
+                ->where('workspace_id', $workspaceId)
+                ->where('matricula_funcionario', $matricula)
+                ->delete();
+        });
+
+        return response()->json([
+            'message' => 'Acesso removido com sucesso.',
+        ]);
     }
 
     public function index(Request $request): JsonResponse
@@ -227,6 +324,13 @@ class WorkspaceInviteController extends Controller
             } else {
                 $invite->update(['declined_at' => now()]);
             }
+
+            $this->notifyInviteResponse(
+                $invite,
+                $workspace,
+                $request->user(),
+                $accept,
+            );
         });
 
         return response()->json([
@@ -234,6 +338,54 @@ class WorkspaceInviteController extends Controller
                 ? 'Convite aceito com sucesso.'
                 : 'Convite recusado com sucesso.',
         ]);
+    }
+
+    private function notifyInviteResponse(
+        WorkspaceInvite $invite,
+        Workspace $workspace,
+        Funcionario $recipient,
+        bool $accepted,
+    ): void {
+        if (! $invite->invited_by) {
+            return;
+        }
+
+        $inviter = DB::table('workspace_funcionario')
+            ->where('workspace_id', $workspace->getKey())
+            ->where('matricula_funcionario', $invite->invited_by)
+            ->lockForUpdate()
+            ->first();
+
+        if ($inviter?->role !== 'admin') {
+            return;
+        }
+
+        $name = trim($recipient->nome.' '.$recipient->sobrenome);
+
+        $type = $accepted
+            ? 'workspace_invite_accepted'
+            : 'workspace_invite_declined';
+
+        $title = $accepted
+            ? 'Convite aceito'
+            : 'Convite recusado';
+
+        $description = $accepted
+            ? "{$name} aceitou seu convite para participar do workspace {$workspace->nome}."
+            : "{$name} recusou seu convite para participar do workspace {$workspace->nome}.";
+
+        app(NotificationService::class)->send(
+            (int) $workspace->getKey(),
+            (int) $invite->invited_by,
+            $type,
+            $title,
+            $description,
+            "workspace-invite:{$invite->getKey()}:response",
+            [
+                'invite_id' => $invite->getKey(),
+                'recipient_id' => $recipient->getKey(),
+            ],
+        );
     }
 
     public function accept(Request $request, string $id): JsonResponse

@@ -1,10 +1,14 @@
 <?php
 
 use App\Models\Identity\Funcionario;
+use App\Models\Project\Projeto;
+use App\Models\Task\Tarefa;
+use App\Models\Team\Equipe;
 use App\Models\Workspace\Workspace;
 use App\Models\Workspace\WorkspaceInvite;
 use Database\Seeders\DatabaseSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Str;
 use Laravel\Sanctum\Sanctum;
@@ -340,4 +344,338 @@ it('does not expose sensitive employee fields', function () {
         ->assertJsonMissingPath('0.password')
         ->assertJsonMissingPath('0.CPF')
         ->assertJsonMissingPath('0.remember_token');
+});
+
+it('removes a workspace member without deleting the account', function () {
+    $this->workspace->usuarios()->attach(
+        $this->recipient->getKey(),
+        ['role' => 'colaborador']
+    );
+
+    $points = $this->recipient->pontos_totais;
+
+    $this->deleteJson(
+        '/api/workspace/members/'.$this->recipient->getKey(),
+        [],
+        $this->headers
+    )->assertOk();
+
+    $this->assertDatabaseMissing('workspace_funcionario', [
+        'workspace_id' => $this->workspace->getKey(),
+        'matricula_funcionario' => $this->recipient->getKey(),
+    ]);
+
+    $this->assertDatabaseHas('funcionario', [
+        'matricula_funcionario' => $this->recipient->getKey(),
+        'pontos_totais' => $points,
+    ]);
+});
+
+it('prevents administrators from removing their own access', function () {
+    $this->deleteJson(
+        '/api/workspace/members/'.$this->admin->getKey(),
+        [],
+        $this->headers
+    )->assertUnprocessable();
+
+    $this->assertDatabaseHas('workspace_funcionario', [
+        'workspace_id' => $this->workspace->getKey(),
+        'matricula_funcionario' => $this->admin->getKey(),
+        'role' => 'admin',
+    ]);
+});
+
+it('prevents managers from removing workspace members', function () {
+    $this->workspace->usuarios()->attach(
+        $this->otherUser->getKey(),
+        ['role' => 'gestor']
+    );
+
+    $this->workspace->usuarios()->attach(
+        $this->recipient->getKey(),
+        ['role' => 'colaborador']
+    );
+
+    Sanctum::actingAs($this->otherUser);
+
+    $this->deleteJson(
+        '/api/workspace/members/'.$this->recipient->getKey(),
+        [],
+        $this->headers
+    )->assertForbidden();
+
+    $this->assertDatabaseHas('workspace_funcionario', [
+        'workspace_id' => $this->workspace->getKey(),
+        'matricula_funcionario' => $this->recipient->getKey(),
+    ]);
+});
+
+it('prevents collaborators from removing workspace members', function () {
+    $this->workspace->usuarios()->attach(
+        $this->recipient->getKey(),
+        ['role' => 'colaborador']
+    );
+
+    Sanctum::actingAs($this->recipient);
+
+    $this->deleteJson(
+        '/api/workspace/members/'.$this->admin->getKey(),
+        [],
+        $this->headers
+    )->assertForbidden();
+});
+
+it('does not remove users who are not members of the active workspace', function () {
+    $this->deleteJson(
+        '/api/workspace/members/'.$this->recipient->getKey(),
+        [],
+        $this->headers
+    )->assertNotFound();
+});
+
+it('preserves memberships in other workspaces when removing access', function () {
+    $otherWorkspace = Workspace::create([
+        'nome' => 'Outro workspace',
+    ]);
+
+    $otherWorkspace->usuarios()->attach(
+        $this->recipient->getKey(),
+        ['role' => 'admin']
+    );
+
+    $this->workspace->usuarios()->attach(
+        $this->recipient->getKey(),
+        ['role' => 'colaborador']
+    );
+
+    $this->deleteJson(
+        '/api/workspace/members/'.$this->recipient->getKey(),
+        [],
+        $this->headers
+    )->assertOk();
+
+    $this->assertDatabaseHas('workspace_funcionario', [
+        'workspace_id' => $otherWorkspace->getKey(),
+        'matricula_funcionario' => $this->recipient->getKey(),
+        'role' => 'admin',
+    ]);
+
+    $this->assertDatabaseMissing('workspace_funcionario', [
+        'workspace_id' => $this->workspace->getKey(),
+        'matricula_funcionario' => $this->recipient->getKey(),
+    ]);
+});
+
+it('denies workspace access after membership removal', function () {
+    $this->workspace->usuarios()->attach(
+        $this->recipient->getKey(),
+        ['role' => 'colaborador']
+    );
+
+    $this->deleteJson(
+        '/api/workspace/members/'.$this->recipient->getKey(),
+        [],
+        $this->headers
+    )->assertOk();
+
+    Sanctum::actingAs($this->recipient);
+
+    $this->getJson(
+        '/api/notifications',
+        $this->headers
+    )->assertForbidden();
+
+    $this->getJson(
+        '/api/projects',
+        $this->headers
+    )->assertForbidden();
+});
+
+it('allows a removed member to receive a new invitation', function () {
+    $this->workspace->usuarios()->attach(
+        $this->recipient->getKey(),
+        ['role' => 'colaborador']
+    );
+
+    $this->deleteJson(
+        '/api/workspace/members/'.$this->recipient->getKey(),
+        [],
+        $this->headers
+    )->assertOk();
+
+    $this->postJson('/api/invites', [
+        'email' => $this->recipient->email,
+        'role' => 'colaborador',
+    ], $this->headers)->assertCreated();
+});
+
+it('blocks removal of members responsible for projects', function () {
+    $id = $this->otherUser->getKey();
+
+    $this->workspace->usuarios()->attach($id, ['role' => 'gestor']);
+
+    $project = Projeto::query()->firstOrFail();
+
+    $project->forceFill([
+        'workspace_id' => $this->workspace->getKey(),
+        'matricula_gestor' => $id,
+    ])->save();
+
+    $this->deleteJson(
+        '/api/workspace/members/'.$id,
+        [],
+        $this->headers
+    )->assertConflict()
+        ->assertJsonPath('message', 'Transfira os projetos sob responsabilidade deste membro antes de remover seu acesso.');
+
+    $this->assertDatabaseHas('workspace_funcionario', [
+        'workspace_id' => $this->workspace->getKey(),
+        'matricula_funcionario' => $id,
+    ]);
+});
+
+it('blocks removal of members responsible for teams', function () {
+    $id = $this->otherUser->getKey();
+
+    $this->workspace->usuarios()->attach($id, ['role' => 'gestor']);
+
+    $team = Equipe::query()->firstOrFail();
+
+    $team->forceFill([
+        'workspace_id' => $this->workspace->getKey(),
+        'matricula_gestor' => $id,
+    ])->save();
+
+    $this->deleteJson(
+        '/api/workspace/members/'.$id,
+        [],
+        $this->headers
+    )->assertConflict()
+        ->assertJsonPath('message', 'Transfira as equipes sob responsabilidade deste membro antes de remover seu acesso.');
+});
+
+it('blocks removal of members managing unfinished tasks', function () {
+    $id = $this->otherUser->getKey();
+
+    $this->workspace->usuarios()->attach($id, ['role' => 'gestor']);
+
+    $task = Tarefa::query()->firstOrFail();
+
+    $task->forceFill([
+        'workspace_id' => $this->workspace->getKey(),
+        'matricula_gestor' => $id,
+        'data_conclusao' => null,
+        'ID_projeto' => null,
+        'ID_equipe' => null,
+    ])->save();
+
+    $this->deleteJson(
+        '/api/workspace/members/'.$id,
+        [],
+        $this->headers
+    )->assertConflict()
+        ->assertJsonPath('message', 'Transfira as tarefas sob responsabilidade deste membro antes de remover seu acesso.');
+});
+
+it('blocks removal of members assigned to unfinished tasks', function () {
+    $id = $this->recipient->getKey();
+
+    $this->workspace->usuarios()->attach($id, ['role' => 'colaborador']);
+
+    $task = Tarefa::query()->firstOrFail();
+
+    $task->forceFill([
+        'workspace_id' => $this->workspace->getKey(),
+        'matricula_gestor' => $this->admin->getKey(),
+        'data_conclusao' => null,
+        'ID_projeto' => null,
+        'ID_equipe' => null,
+    ])->save();
+
+    DB::table('tarefa_funcionario')
+        ->insertOrIgnore([
+            'ID_tarefa' => $task->getKey(),
+            'matricula_colaborador' => $id,
+        ]);
+
+    $this->deleteJson(
+        '/api/workspace/members/'.$id,
+        [],
+        $this->headers
+    )->assertConflict()
+        ->assertJsonPath('message', 'Reatribua as tarefas pendentes deste membro antes de remover seu acesso.');
+});
+
+it('removes team memberships while preserving completed task assignments', function () {
+    $id = $this->recipient->getKey();
+
+    $this->workspace->usuarios()->attach($id, ['role' => 'colaborador']);
+
+    $team = Equipe::query()->firstOrFail();
+
+    $team->forceFill([
+        'workspace_id' => $this->workspace->getKey(),
+        'matricula_gestor' => $this->admin->getKey(),
+    ])->save();
+
+    $team->membros()->syncWithoutDetaching([$id]);
+
+    $task = Tarefa::query()->firstOrFail();
+
+    $task->forceFill([
+        'workspace_id' => $this->workspace->getKey(),
+        'matricula_gestor' => $this->admin->getKey(),
+        'data_conclusao' => now(),
+        'ID_projeto' => null,
+        'ID_equipe' => $team->getKey(),
+    ])->save();
+
+    DB::table('tarefa_funcionario')
+        ->insertOrIgnore([
+            'ID_tarefa' => $task->getKey(),
+            'matricula_colaborador' => $id,
+        ]);
+
+    $this->deleteJson(
+        '/api/workspace/members/'.$id,
+        [],
+        $this->headers
+    )->assertOk();
+
+    $this->assertDatabaseMissing('equipe_funcionario', [
+        'ID_equipe' => $team->getKey(),
+        'matricula_funcionario' => $id,
+    ]);
+
+    $this->assertDatabaseHas('tarefa_funcionario', [
+        'ID_tarefa' => $task->getKey(),
+        'matricula_colaborador' => $id,
+    ]);
+
+    $this->assertDatabaseHas('tarefa', [
+        'ID_tarefa' => $task->getKey(),
+        'workspace_id' => $this->workspace->getKey(),
+    ]);
+});
+
+it('revokes pending invitations when removing a member', function () {
+    $id = $this->recipient->getKey();
+
+    $this->workspace->usuarios()->attach($id, ['role' => 'colaborador']);
+
+    $invite = createPendingWorkspaceInvite($this);
+
+    $this->deleteJson(
+        '/api/workspace/members/'.$id,
+        [],
+        $this->headers
+    )->assertOk();
+
+    expect($invite->fresh()->revoked_at)->not->toBeNull();
+
+    Sanctum::actingAs($this->recipient);
+
+    $this->postJson(
+        '/api/invites/'.$invite->getKey().'/accept'
+    )->assertConflict();
 });
