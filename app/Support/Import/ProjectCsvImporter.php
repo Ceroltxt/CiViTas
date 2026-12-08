@@ -74,7 +74,7 @@ class ProjectCsvImporter
                 'invalid_rows' => count($parsed['rows']),
                 'rows' => [],
                 'errors' => [
-                    'O arquivo ultrapassa o limite de ' . self::MAX_ROWS . ' projetos.',
+                    'O arquivo ultrapassa o limite de '.self::MAX_ROWS.' projetos.',
                 ],
             ];
         }
@@ -104,7 +104,7 @@ class ProjectCsvImporter
 
         if (count($parsed['rows']) > self::MAX_ROWS) {
             throw new \InvalidArgumentException(
-                'O arquivo ultrapassa o limite de ' . self::MAX_ROWS . ' projetos.'
+                'O arquivo ultrapassa o limite de '.self::MAX_ROWS.' projetos.'
             );
         }
 
@@ -119,8 +119,8 @@ class ProjectCsvImporter
 
             if (! empty($errors)) {
                 throw new \InvalidArgumentException(
-                    'A linha ' . ($index + 2) .
-                    ' possui dados inválidos: ' . implode(' ', $errors)
+                    'A linha '.($index + 2).
+                    ' possui dados inválidos: '.implode(' ', $errors)
                 );
             }
         }
@@ -155,7 +155,7 @@ class ProjectCsvImporter
             return [
                 'imported_rows' => count($projectIds),
                 'project_ids' => $projectIds,
-                'message' => count($projectIds) . ' projeto(s) importado(s) com sucesso.',
+                'message' => count($projectIds).' projeto(s) importado(s) com sucesso.',
             ];
         });
     }
