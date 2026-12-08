@@ -54,12 +54,14 @@ class WorkspaceInviteController extends Controller
                 '=',
                 'wf.matricula_funcionario'
             )
+            ->leftJoin('funcionario_avatars as fa', 'fa.matricula_funcionario', '=', 'f.matricula_funcionario')
             ->where('wf.workspace_id', app('workspace_id'))
             ->select([
                 'f.matricula_funcionario as id',
                 'f.nome',
                 'f.sobrenome',
                 'f.email',
+                'fa.image_data as avatar',
                 'wf.role',
                 'wf.created_at as joined_at',
             ])
@@ -68,7 +70,16 @@ class WorkspaceInviteController extends Controller
             ->orderBy('f.matricula_funcionario')
             ->get();
 
-        return response()->json($members);
+        $members->transform(function ($member) {
+            $member->avatar = $member->avatar === null
+                ? null
+                : 'data:image/png;base64,'.$member->avatar;
+
+            return $member;
+        });
+
+        return response()->json($members)
+            ->header('Cache-Control', 'private, no-store');
     }
 
     public function removeMember(Request $request, int $matricula): JsonResponse

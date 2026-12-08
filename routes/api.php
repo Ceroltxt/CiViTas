@@ -5,6 +5,9 @@ use App\Http\Controllers\Api\BoardController;
 use App\Http\Controllers\Api\CalendarController;
 use App\Http\Controllers\Api\DashboardController;
 use App\Http\Controllers\Api\Identity\AuthController;
+use App\Http\Controllers\Api\Identity\ProfileAvatarController;
+use App\Http\Controllers\Api\Identity\ProfileController;
+use App\Http\Controllers\Api\Identity\ProfilePasswordController;
 use App\Http\Controllers\Api\MeController;
 use App\Http\Controllers\Api\NavigationController;
 use App\Http\Controllers\Api\NotificationController;
@@ -42,6 +45,14 @@ Route::prefix('auth')->name('auth.')->group(function () {
         ->name('reset-password');
 
     Route::middleware('auth:sanctum')->group(function () {
+        Route::middleware(['email.verified', 'throttle:20,1'])->group(function () {
+            Route::get('/avatar', [ProfileAvatarController::class, 'show'])->name('avatar.show');
+            Route::post('/avatar', [ProfileAvatarController::class, 'store'])->name('avatar.store');
+            Route::delete('/avatar', [ProfileAvatarController::class, 'destroy'])->name('avatar.destroy');
+            Route::patch('/profile', [ProfileController::class, 'update'])->name('profile.update');
+            Route::patch('/password', [ProfilePasswordController::class, 'update'])->name('password.update');
+        });
+
         Route::get('/me', [AuthController::class, 'me'])
             ->middleware('email.verified')
             ->name('me');

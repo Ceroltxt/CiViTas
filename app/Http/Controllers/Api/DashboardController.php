@@ -6,6 +6,7 @@ use App\Application\Dashboard\DashboardService;
 use App\Http\Controllers\Controller;
 use App\Http\Resources\Frontend\ProjectProgressResource;
 use App\Models\Identity\Funcionario;
+use App\Services\Identity\ProfileAvatarService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
@@ -71,7 +72,29 @@ class DashboardController extends Controller
             fn () => $dashboard->ranking($mes)
         );
 
-        return response()->json($data);
+        $avatars = app(ProfileAvatarService::class);
+
+        $funcionarios = Funcionario::query()
+            ->whereIn('matricula_funcionario', array_column(array_column($data, 'user'), 'id'))
+            ->whereHas('workspaces', fn ($query) => $query->where('workspace_funcionario.workspace_id', $workspaceId))
+            ->get(['matricula_funcionario', 'nome', 'sobrenome'])
+            ->keyBy('matricula_funcionario');
+
+        foreach ($data as &$entry) {
+            $funcionario = $funcionarios->get((int) $entry['user']['id']);
+
+            if ($funcionario !== null) {
+                $entry['user']['name'] = trim($funcionario->nome.' '.$funcionario->sobrenome);
+            }
+            $entry['user']['avatar'] = $avatars->get(
+                (int) $entry['user']['id']
+            );
+        }
+
+        unset($entry);
+
+        return response()->json($data)
+            ->header('Cache-Control', 'private, no-store');
     }
 
     public function projects(

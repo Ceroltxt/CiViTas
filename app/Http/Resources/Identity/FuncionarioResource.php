@@ -4,6 +4,7 @@ namespace App\Http\Resources\Identity;
 
 use App\Models\Gamification\PontosUsuario;
 use App\Models\Identity\Funcionario;
+use App\Services\Identity\ProfileAvatarService;
 use App\Support\Frontend\AppRoleResolver;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
@@ -32,6 +33,7 @@ class FuncionarioResource extends JsonResource
             'nome' => $this->nome,
             'sobrenome' => $this->sobrenome,
             'email' => $this->email,
+            'avatar' => app(ProfileAvatarService::class)->get((int) $this->matricula_funcionario),
             'email_verified' => $this->hasVerifiedEmail(),
             'cpf' => $this->CPF,
             'pontos_totais' => $pontos,
