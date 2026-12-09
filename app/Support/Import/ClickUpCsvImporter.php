@@ -265,205 +265,203 @@ class ClickUpCsvImporter
         }
     }
 
+    private function validateRows(array $rawRows): array
+    {
+        $errors = [];
+        $warnings = [];
+        $validatedRows = [];
+        $idCounts = [];
 
-private function validateRows(array $rawRows): array
-{
-    $errors = [];
-    $warnings = [];
-    $validatedRows = [];
-    $idCounts = [];
+        // Conta todas as ocorrências para invalidar IDs duplicados.
+        foreach ($rawRows as $record) {
+            $id = trim($record['Task ID'] ?? '');
 
-    // Conta todas as ocorrências para invalidar IDs duplicados.
-    foreach ($rawRows as $record) {
-        $id = trim($record['Task ID'] ?? '');
-
-        if ($id !== '') {
-            $idCounts[$id] = ($idCounts[$id] ?? 0) + 1;
-        }
-    }
-
-    foreach ($rawRows as $record) {
-        $clickupId = trim($record['Task ID'] ?? '');
-        $name = trim($record['Task Name'] ?? '');
-        $listName = trim($record['List Name'] ?? '');
-        $parentId = trim($record['Parent ID'] ?? '');
-
-        $rowErrors = [];
-
-        if ($clickupId === '') {
-            $rowErrors[] = 'A tarefa não possui Task ID.';
-        } elseif (($idCounts[$clickupId] ?? 0) > 1) {
-            $rowErrors[] = 'O arquivo contém um Task ID duplicado.';
-        }
-
-        if ($name === '') {
-            $rowErrors[] = 'O nome da tarefa está vazio.';
-        }
-
-        if ($listName === '') {
-            $rowErrors[] = 'A tarefa não possui List Name.';
-        }
-
-        $status = $this->mapStatus($record['Status'] ?? '');
-
-        if ($status === null) {
-            if (trim($record['Status'] ?? '') === '') {
-                $status = 'a-fazer';
-                $warnings[] = "Linha {$record['_line']}: status vazio; será usado a-fazer.";
-            } else {
-                $rowErrors[] = 'Status do ClickUp não reconhecido: '
-                    . $record['Status'] . '.';
+            if ($id !== '') {
+                $idCounts[$id] = ($idCounts[$id] ?? 0) + 1;
             }
         }
 
-        $priority = $this->mapPriority($record['Priority'] ?? '');
+        foreach ($rawRows as $record) {
+            $clickupId = trim($record['Task ID'] ?? '');
+            $name = trim($record['Task Name'] ?? '');
+            $listName = trim($record['List Name'] ?? '');
+            $parentId = trim($record['Parent ID'] ?? '');
 
-        if ($priority === null) {
-            $priority = 'media';
-            $warnings[] = "Linha {$record['_line']}: prioridade vazia ou não reconhecida; será usada média.";
-        }
+            $rowErrors = [];
 
-        $assignees = trim($record['Assignees'] ?? '');
+            if ($clickupId === '') {
+                $rowErrors[] = 'A tarefa não possui Task ID.';
+            } elseif (($idCounts[$clickupId] ?? 0) > 1) {
+                $rowErrors[] = 'O arquivo contém um Task ID duplicado.';
+            }
 
-        if ($assignees !== '' && $assignees !== '[]') {
-            $warnings[] = "Linha {$record['_line']}: responsáveis do ClickUp não serão associados automaticamente.";
-        }
+            if ($name === '') {
+                $rowErrors[] = 'O nome da tarefa está vazio.';
+            }
 
-        $spaceName = trim($record['Space Name'] ?? '');
-        $folderName = trim($record['Folder Name/Path'] ?? '');
+            if ($listName === '') {
+                $rowErrors[] = 'A tarefa não possui List Name.';
+            }
 
-        $projectKey = implode('|', [
-            $spaceName,
-            $folderName,
-            $listName,
-        ]);
+            $status = $this->mapStatus($record['Status'] ?? '');
 
-        $dueDate = $this->parseClickUpDate(
-            $record['Due Date'] ?? '',
-            $record['Due Date Text'] ?? ''
-        );
+            if ($status === null) {
+                if (trim($record['Status'] ?? '') === '') {
+                    $status = 'a-fazer';
+                    $warnings[] = "Linha {$record['_line']}: status vazio; será usado a-fazer.";
+                } else {
+                    $rowErrors[] = 'Status do ClickUp não reconhecido: '
+                        .$record['Status'].'.';
+                }
+            }
 
-        $startDate = $this->parseClickUpDate(
-            $record['Start Date'] ?? '',
-            $record['Start Date Text'] ?? ''
-        );
+            $priority = $this->mapPriority($record['Priority'] ?? '');
 
-        $validatedRows[] = [
-            'line' => $record['_line'],
-            'clickup_id' => $clickupId,
-            'parent_id' => $parentId !== '' ? $parentId : null,
-            'name' => $name,
-            'description' => $record['Task Content'] ?? '',
-            'list_name' => $listName,
-            'project_key' => $projectKey,
-            'status' => $status,
-            'priority' => $priority,
-            'start_date' => $startDate,
-            'due_date' => $dueDate,
-            'is_completed' => in_array(
-                $status,
-                ['concluido'],
-                true
-            ),
-        ];
+            if ($priority === null) {
+                $priority = 'media';
+                $warnings[] = "Linha {$record['_line']}: prioridade vazia ou não reconhecida; será usada média.";
+            }
 
-        if ($rowErrors !== []) {
-            $errors[] = [
+            $assignees = trim($record['Assignees'] ?? '');
+
+            if ($assignees !== '' && $assignees !== '[]') {
+                $warnings[] = "Linha {$record['_line']}: responsáveis do ClickUp não serão associados automaticamente.";
+            }
+
+            $spaceName = trim($record['Space Name'] ?? '');
+            $folderName = trim($record['Folder Name/Path'] ?? '');
+
+            $projectKey = implode('|', [
+                $spaceName,
+                $folderName,
+                $listName,
+            ]);
+
+            $dueDate = $this->parseClickUpDate(
+                $record['Due Date'] ?? '',
+                $record['Due Date Text'] ?? ''
+            );
+
+            $startDate = $this->parseClickUpDate(
+                $record['Start Date'] ?? '',
+                $record['Start Date Text'] ?? ''
+            );
+
+            $validatedRows[] = [
                 'line' => $record['_line'],
+                'clickup_id' => $clickupId,
+                'parent_id' => $parentId !== '' ? $parentId : null,
                 'name' => $name,
-                'valid' => false,
-                'errors' => $rowErrors,
+                'description' => $record['Task Content'] ?? '',
+                'list_name' => $listName,
+                'project_key' => $projectKey,
+                'status' => $status,
+                'priority' => $priority,
+                'start_date' => $startDate,
+                'due_date' => $dueDate,
+                'is_completed' => in_array(
+                    $status,
+                    ['concluido'],
+                    true
+                ),
             ];
+
+            if ($rowErrors !== []) {
+                $errors[] = [
+                    'line' => $record['_line'],
+                    'name' => $name,
+                    'valid' => false,
+                    'errors' => $rowErrors,
+                ];
+            }
         }
+
+        // Identifica somente tarefas principais que passaram
+        // por todas as validações anteriores.
+        $invalidLines = array_fill_keys(
+            array_column($errors, 'line'),
+            true
+        );
+
+        $mainTasks = [];
+
+        foreach ($validatedRows as $row) {
+            if (
+                $row['parent_id'] === null
+                && ! isset($invalidLines[$row['line']])
+                && $row['clickup_id'] !== ''
+            ) {
+                $mainTasks[$row['clickup_id']] = $row;
+            }
+        }
+
+        // Uma subtarefa só pode ser importada se sua tarefa
+        // principal também estiver válida e pertencer à mesma lista.
+        foreach ($validatedRows as $row) {
+            if ($row['parent_id'] === null) {
+                continue;
+            }
+
+            $parent = $mainTasks[$row['parent_id']] ?? null;
+            $rowErrors = [];
+
+            if (! $parent) {
+                $rowErrors[] = 'A tarefa principal não foi encontrada ou possui erros de validação.';
+            } elseif ($parent['project_key'] !== $row['project_key']) {
+                $rowErrors[] = 'A subtarefa e sua tarefa principal pertencem a listas diferentes.';
+            }
+
+            if ($rowErrors !== []) {
+                $errors[] = [
+                    'line' => $row['line'],
+                    'name' => $row['name'],
+                    'valid' => false,
+                    'errors' => $rowErrors,
+                ];
+            }
+        }
+
+        $invalidLines = array_values(array_unique(
+            array_column($errors, 'line')
+        ));
+
+        $invalidLineLookup = array_fill_keys($invalidLines, true);
+
+        $validRows = array_values(array_filter(
+            $validatedRows,
+            fn ($row) => ! isset($invalidLineLookup[$row['line']])
+        ));
+
+        $projectKeys = [];
+        $taskCount = 0;
+        $subtaskCount = 0;
+
+        foreach ($validRows as $row) {
+            $projectKeys[$row['project_key']] = true;
+
+            if ($row['parent_id'] === null) {
+                $taskCount++;
+            } else {
+                $subtaskCount++;
+            }
+        }
+
+        $totalRows = count($rawRows);
+        $invalidCount = count($invalidLines);
+
+        return [
+            'valid' => $invalidCount === 0,
+            'total_rows' => $totalRows,
+            'valid_rows' => $totalRows - $invalidCount,
+            'invalid_rows' => $invalidCount,
+            'projects_count' => count($projectKeys),
+            'tasks_count' => $taskCount,
+            'subtasks_count' => $subtaskCount,
+            'rows' => $errors,
+            'warnings' => array_values(array_unique($warnings)),
+            '_validated_rows' => $validatedRows,
+        ];
     }
-
-    // Identifica somente tarefas principais que passaram
-    // por todas as validações anteriores.
-    $invalidLines = array_fill_keys(
-        array_column($errors, 'line'),
-        true
-    );
-
-    $mainTasks = [];
-
-    foreach ($validatedRows as $row) {
-        if (
-            $row['parent_id'] === null
-            && ! isset($invalidLines[$row['line']])
-            && $row['clickup_id'] !== ''
-        ) {
-            $mainTasks[$row['clickup_id']] = $row;
-        }
-    }
-
-    // Uma subtarefa só pode ser importada se sua tarefa
-    // principal também estiver válida e pertencer à mesma lista.
-    foreach ($validatedRows as $row) {
-        if ($row['parent_id'] === null) {
-            continue;
-        }
-
-        $parent = $mainTasks[$row['parent_id']] ?? null;
-        $rowErrors = [];
-
-        if (! $parent) {
-            $rowErrors[] = 'A tarefa principal não foi encontrada ou possui erros de validação.';
-        } elseif ($parent['project_key'] !== $row['project_key']) {
-            $rowErrors[] = 'A subtarefa e sua tarefa principal pertencem a listas diferentes.';
-        }
-
-        if ($rowErrors !== []) {
-            $errors[] = [
-                'line' => $row['line'],
-                'name' => $row['name'],
-                'valid' => false,
-                'errors' => $rowErrors,
-            ];
-        }
-    }
-
-    $invalidLines = array_values(array_unique(
-        array_column($errors, 'line')
-    ));
-
-    $invalidLineLookup = array_fill_keys($invalidLines, true);
-
-    $validRows = array_values(array_filter(
-        $validatedRows,
-        fn ($row) => ! isset($invalidLineLookup[$row['line']])
-    ));
-
-    $projectKeys = [];
-    $taskCount = 0;
-    $subtaskCount = 0;
-
-    foreach ($validRows as $row) {
-        $projectKeys[$row['project_key']] = true;
-
-        if ($row['parent_id'] === null) {
-            $taskCount++;
-        } else {
-            $subtaskCount++;
-        }
-    }
-
-    $totalRows = count($rawRows);
-    $invalidCount = count($invalidLines);
-
-    return [
-        'valid' => $invalidCount === 0,
-        'total_rows' => $totalRows,
-        'valid_rows' => $totalRows - $invalidCount,
-        'invalid_rows' => $invalidCount,
-        'projects_count' => count($projectKeys),
-        'tasks_count' => $taskCount,
-        'subtasks_count' => $subtaskCount,
-        'rows' => $errors,
-        'warnings' => array_values(array_unique($warnings)),
-        '_validated_rows' => $validatedRows,
-    ];
-}
-
 
     private function mapStatus(string $status): ?string
     {
@@ -537,7 +535,7 @@ private function validateRows(array $rawRows): array
                 $milliseconds = (int) $timestamp;
                 $seconds = (int) floor($milliseconds / 1000);
 
-                return (new DateTimeImmutable('@' . $seconds))
+                return (new DateTimeImmutable('@'.$seconds))
                     ->setTimezone(new DateTimeZone(config('app.timezone')))
                     ->format('Y-m-d');
             } catch (Throwable) {

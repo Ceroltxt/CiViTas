@@ -52,7 +52,7 @@ function clickUpCsv(array $rows): UploadedFile
 
     foreach ($rows as $row) {
         $lines[] = implode(',', array_map(
-            fn ($value) => '"' . str_replace('"', '""', (string) $value) . '"',
+            fn ($value) => '"'.str_replace('"', '""', (string) $value).'"',
             $row
         ));
     }
@@ -84,7 +84,6 @@ test('gestor can preview ClickUp CSV without creating projects or tasks', functi
             '[]',
         ],
     ]);
-
 
     $taskCountBefore = Tarefa::query()->count();
     $response = $this->post(
@@ -381,7 +380,6 @@ test('ClickUp preview rejects subtasks whose parent has an invalid status', func
             '[]',
         ],
     ]);
-
 
     $taskCountBefore = Tarefa::query()->count();
     $response = $this->post(
