@@ -3,6 +3,7 @@
 use App\Http\Controllers\Api\AuditLogController;
 use App\Http\Controllers\Api\BoardController;
 use App\Http\Controllers\Api\CalendarController;
+use App\Http\Controllers\Api\ClickUpCsvImportController;
 use App\Http\Controllers\Api\DashboardController;
 use App\Http\Controllers\Api\Identity\AuthController;
 use App\Http\Controllers\Api\Identity\ProfileAvatarController;
@@ -164,6 +165,13 @@ Route::middleware(['auth:sanctum', 'email.verified'])->group(function () {
         ->name('tasks.import.preview');
     Route::post('/tasks/import/confirm', [TaskCsvImportController::class, 'confirm'])
         ->name('tasks.import.confirm');
+
+    // Importar projetos e tarefas do ClickUp
+    Route::post('/clickup/import/preview', [ClickUpCsvImportController::class, 'preview'])
+        ->name('clickup.import.preview');
+
+    Route::post('/clickup/import/confirm', [ClickUpCsvImportController::class, 'confirm'])
+        ->name('clickup.import.confirm');
 
     Route::get('/tasks/{task}', [TaskController::class, 'show'])->name('tasks.show');
     Route::put('/tasks/{task}', [TaskController::class, 'update'])->name('tasks.update');
