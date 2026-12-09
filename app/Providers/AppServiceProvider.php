@@ -3,6 +3,7 @@
 namespace App\Providers;
 
 use App\Database\PostgresConnection;
+use App\Mail\Transport\BrevoTransport;
 use App\Models\Identity\Funcionario;
 use App\Models\Project\Projeto;
 use App\Models\Task\Tarefa;
@@ -19,6 +20,7 @@ use Illuminate\Http\Resources\Json\JsonResource;
 use Illuminate\Support\Facades\Date;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
+use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\ServiceProvider;
 use Illuminate\Validation\Rules\Password;
@@ -42,6 +44,10 @@ class AppServiceProvider extends ServiceProvider
 
     public function boot(): void
     {
+        Mail::extend('brevo', fn (array $config) => new BrevoTransport(
+            (string) config('services.brevo.key'),
+        ));
+
         $this->registerPolicies();
         $this->configureDefaults();
         $this->configureRateLimiters();
